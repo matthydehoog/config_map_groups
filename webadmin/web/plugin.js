@@ -176,6 +176,93 @@ function exportHeader(group, all) {
     return `${what}\nExported by the Configuration Map Groups plugin.\nNote: the built-in Import Map replaces the WHOLE configuration map with this file.`;
 }
 
+/**
+ * Reads a .properties file the way Apache Commons Configuration does for the
+ * built-in Import Map: # and ! comment lines, line continuations, =, : or
+ * whitespace separators and \uXXXX / \n style escapes. The comment lines right
+ * above an entry become its comment (with the comment character and the spaces
+ * after it removed). Comment lines at the start of the file that are followed by
+ * a blank line are the header. A key that occurs twice keeps its last value.
+ * Returns { header, rows: [{ key, value, comment }] } in file order.
+ */
+function parsePropertiesFile(text) {
+    const physical = String(text).replace(/^﻿/, '').split(/\r\n|\r|\n/);
+    const isComment = l => /^\s*[#!]/.test(l);
+    const stripComment = l => l.replace(/^\s*[#!]\s*/, '');
+    const endsWithContinuation = l => {
+        let n = 0;
+        for (let i = l.length - 1; i >= 0 && l[i] === '\\'; i--) n++;
+        return n % 2 === 1;
+    };
+    const unescape = s => {
+        let out = '';
+        for (let i = 0; i < s.length; i++) {
+            const c = s[i];
+            if (c !== '\\' || i === s.length - 1) { out += c; continue; }
+            const n = s[++i];
+            if (n === 't') out += '\t';
+            else if (n === 'n') out += '\n';
+            else if (n === 'r') out += '\r';
+            else if (n === 'f') out += '\f';
+            else if (n === 'u' && /^[0-9A-Fa-f]{4}$/.test(s.substr(i + 1, 4))) { out += String.fromCharCode(parseInt(s.substr(i + 1, 4), 16)); i += 4; }
+            else out += n;
+        }
+        return out;
+    };
+
+    let header = null;
+    let pending = [];        // comment lines (and '' for blank lines) since the last entry
+    let seenEntry = false;
+    const byKey = new Map();
+    for (let i = 0; i < physical.length; i++) {
+        let line = physical[i];
+        if (line.trim() === '') { pending.push(null); continue; }
+        if (isComment(line)) { pending.push(stripComment(line)); continue; }
+        line = line.replace(/^\s+/, '');
+        while (endsWithContinuation(line) && i + 1 < physical.length) {
+            line = line.slice(0, -1) + physical[++i].replace(/^\s+/, '');
+        }
+        // Key: up to the first unescaped =, : or whitespace.
+        let k = 0;
+        while (k < line.length && !/[=:\s]/.test(line[k])) k += line[k] === '\\' ? 2 : 1;
+        const rawKey = line.slice(0, k);
+        let v = k;
+        while (v < line.length && /[ \t\f]/.test(line[v])) v++;
+        if (v < line.length && (line[v] === '=' || line[v] === ':')) v++;
+        while (v < line.length && /[ \t\f]/.test(line[v])) v++;
+
+        if (!seenEntry) {
+            const lastBlank = pending.lastIndexOf(null);
+            if (lastBlank >= 0) {
+                const head = pending.slice(0, lastBlank).filter(l => l !== null);
+                if (head.length) header = head.join('\n');
+                pending = pending.slice(lastBlank + 1);
+            }
+        }
+        const comment = pending.filter(l => l !== null).join('\n');
+        const key = unescape(rawKey);
+        byKey.delete(key);
+        byKey.set(key, { key, value: unescape(line.slice(v)), comment });
+        pending = [];
+        seenEntry = true;
+    }
+    if (!seenEntry) {
+        const head = pending.filter(l => l !== null);
+        if (head.length) header = head.join('\n');
+    }
+    return { header, rows: [...byKey.values()] };
+}
+
+/** The group named in an exported file's header ("Configuration map group: X"), or null. */
+function groupFromHeader(header) {
+    if (!header) return null;
+    for (const line of String(header).split(/\r?\n/)) {
+        const m = /^\s*Configuration map group:\s*(.*?)\s*$/.exec(line);
+        if (m && isValidGroupName(m[1])) return m[1];
+    }
+    return null;
+}
+
 // ---- web-src/panel.js ----
 // Config Map Groups tab for the OIE web administrator (Web Support plugin).
 // Plain JavaScript (no build step): React comes from platform.React and the
@@ -198,7 +285,26 @@ export function register(platform) {
     const h = React.createElement;
     const { useState, useEffect, useRef } = React;
     const api = platform.api;
-    const { taskButton, toast, confirmDialog, promptDialog, saveFile, downloadFile } = platform.ui;
+    const { taskButton, toast, confirmDialog, promptDialog, saveFile, downloadFile, pickFile } = platform.ui;
+
+    // A dialog with a drop-down list. Resolves with the chosen value, or null when cancelled.
+    function chooseDialog(title, message, options, initial, okLabel) {
+        const ui = platform.ui;
+        return new Promise(resolve => {
+            let done = false;
+            const finish = v => { if (!done) { done = true; resolve(v); } };
+            const sel = ui.select(options, initial, { style: { width: '100%', marginTop: '8px' } });
+            ui.modal({
+                title,
+                body: ui.h('div', { style: { overflowWrap: 'anywhere' } }, ui.h('div', null, message), sel),
+                onClose: () => finish(null),
+                buttons: [
+                    { label: 'Cancel', onClick: () => finish(null) },
+                    { label: okLabel, primary: true, onClick: () => finish(sel.value) }
+                ]
+            });
+        });
+    }
 
     function ConfigMapGroupsPanel({ setTasks, setSave, markDirty, markClean }) {
         const [rows, setRows] = useState([]);
@@ -298,6 +404,7 @@ export function register(platform) {
                 taskButton('Refresh', 'refresh', () => refresh(), { group: TASK_GROUP, task: 'doRefresh', disabled: busy }),
                 taskButton('Save', 'save', () => save(), { group: TASK_GROUP, task: 'doSave', primary: true, disabled: busy || phase !== 'ready' }),
                 taskButton('New Group', 'plus', () => newGroup(), { disabled: phase !== 'ready' }),
+                taskButton('Import Into Group', 'import', () => importIntoGroup(selectedRef.current), { disabled: phase !== 'ready' }),
                 taskButton('Export Group', 'export', () => exportGroup(selectedRef.current), { disabled: phase !== 'ready' })
             ]);
         }, [busy, phase]);
@@ -365,6 +472,61 @@ export function register(platform) {
                 if (e && e.name === 'AbortError') return;
                 toast(`Export failed: ${e.message || e}`, 'error');
             }
+        }
+
+        // Merges a .properties file (an Export Group file or any configuration map
+        // export) into one group: keys that exist get the file's value and comment
+        // and move to the group, new keys are added. Other entries are left alone.
+        // Nothing is stored until Save.
+        async function importIntoGroup(id) {
+            if (!pickFile) { toast('This version of the web administrator cannot open files.', 'error'); return; }
+            let file;
+            try { file = await pickFile('.properties,text/plain'); } catch (e) { toast(`Could not read the file: ${e.message || e}`, 'error'); return; }
+            if (!file) return;
+            let parsed;
+            try { parsed = parsePropertiesFile(file.content); } catch (e) { toast(`Could not read ${file.name}: ${e.message || e}`, 'error'); return; }
+            const incoming = parsed.rows.filter(r => r.key.trim() !== '');
+            if (!incoming.length) { toast(`${file.name} has no entries to import.`, 'warn'); return; }
+
+            const { rows: current, groups: currentGroups } = stateRef.current;
+            const named = groupFromHeader(parsed.header);
+            const namedExisting = named && currentGroups.find(g => g.toLowerCase() === named.toLowerCase());
+            const NEW = '\u0000new';
+            const options = [];
+            if (named && !namedExisting) options.push({ value: NEW, label: `New group: ${named}` });
+            options.push({ value: NONE, label: UNGROUPED });
+            currentGroups.forEach(g => options.push({ value: g, label: g }));
+            const initial = named ? (namedExisting || NEW) : (id !== ALL && id !== NONE && currentGroups.includes(id) ? id : NONE);
+            const keys = new Set(current.map(r => r.key));
+            const existing = incoming.filter(r => keys.has(r.key)).length;
+            const n = incoming.length;
+            const message = `Import ${n} ${n === 1 ? 'entry' : 'entries'} from ${file.name}.`
+                + (existing ? ` ${existing} of these keys already ${existing === 1 ? 'exists. Its' : 'exist. Their'} value and comment will be replaced and ${existing === 1 ? 'it' : 'they'} will be moved into the chosen group.` : '')
+                + ' Other entries are not changed. Import into:';
+            const choice = await chooseDialog('Import into group', message, options, initial, 'Import');
+            if (choice === null || choice === undefined) return;
+            const target = choice === NEW ? named : choice === NONE ? null : choice;
+
+            const byKey = new Map(incoming.map(r => [r.key, r]));
+            setRows(rs => {
+                const next = rs.map(r => {
+                    const imp = byKey.get(r.key);
+                    if (!imp) return r;
+                    byKey.delete(r.key);
+                    return { ...r, value: imp.value, comment: imp.comment, group: target };
+                });
+                for (const imp of byKey.values()) {
+                    next.push({ _id: nextId++, key: imp.key, value: imp.value, comment: imp.comment, group: target, propKey: null, prop: null });
+                }
+                return next;
+            });
+            if (choice === NEW) setGroups(g => (g.includes(named) ? g : [...g, named]));
+            setSelectedGroup(target === null ? NONE : target);
+            setChecked(new Set());
+            setFilter('');
+            dirty();
+            const added = n - existing;
+            toast(`Imported ${n} ${n === 1 ? 'entry' : 'entries'} into "${target === null ? UNGROUPED : target}" (${added} new, ${existing} updated). Click Save to store them.`);
         }
 
         function moveGroup(name, delta) {
@@ -440,6 +602,7 @@ export function register(platform) {
             h('button', { className: 'btn', title: 'Move up', onClick: () => moveGroup(id, -1), style: { padding: '0 5px' } }, '▲'),
             h('button', { className: 'btn', title: 'Move down', onClick: () => moveGroup(id, 1), style: { padding: '0 5px' } }, '▼'),
             h('button', { className: 'btn', title: 'Rename', onClick: () => renameGroup(id), style: { padding: '0 5px' } }, '✎'),
+            h('button', { className: 'btn', title: 'Import into group', onClick: () => importIntoGroup(id), style: { padding: '0 5px' } }, '⇧'),
             h('button', { className: 'btn', title: 'Export group', onClick: () => exportGroup(id), style: { padding: '0 5px' } }, '⇩'),
             h('button', { className: 'btn btn-danger', title: 'Delete group', onClick: () => deleteGroup(id), style: { padding: '0 5px' } }, '✕')
         ) : null);
@@ -500,6 +663,7 @@ export function register(platform) {
                         h('input', { type: 'checkbox', checked: showValues, onChange: e => setShowValues(e.target.checked) }), 'Show values'),
                     h('button', { className: 'btn', onClick: addEntry }, '+ Add'),
                     h('button', { className: 'btn', onClick: removeChecked, disabled: !checked.size }, 'Remove'),
+                    h('button', { className: 'btn', title: 'Import a .properties file into this group', onClick: () => importIntoGroup(selectedGroup) }, 'Import'),
                     h('button', { className: 'btn', title: 'Export the entries shown in this group to a .properties file', onClick: () => exportGroup(selectedGroup) }, 'Export'),
                     moveSelect),
                 table,

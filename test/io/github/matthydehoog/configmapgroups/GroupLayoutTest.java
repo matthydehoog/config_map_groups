@@ -44,6 +44,11 @@ public class GroupLayoutTest {
             // expected
         }
 
+        check("Data base".equals(GroupExport.groupFromHeader(GroupExport.headerComment("Data base", false))), "header names the exported group");
+        check(GroupExport.groupFromHeader(GroupExport.headerComment(null, false)) == null, "ungrouped export names no group");
+        check(GroupExport.groupFromHeader(GroupExport.headerComment(null, true)) == null, "whole-map export names no group");
+        check(GroupExport.groupFromHeader(null) == null, "no header names no group");
+
         System.out.println("All GroupLayout checks passed.");
     }
 

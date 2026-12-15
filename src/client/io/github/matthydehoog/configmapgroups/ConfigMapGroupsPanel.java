@@ -105,7 +105,8 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
         addTask("doRenameGroup", "Rename Group", "Rename the selected group.", "", icon("images/application_form_edit.png"));
         addTask("doDeleteGroup", "Delete Group", "Delete the selected group. Its entries are kept and become ungrouped.", "", icon("images/delete.png"));
         addTask("doMoveEntries", "Move Entries", "Move the selected entries to another group.", "", icon("images/table_edit.png"));
-        int last = addTask("doExportGroup", "Export Group", "Export the entries of the selected group to a properties file.", "", icon("images/report_go.png"));
+        addTask("doExportGroup", "Export Group", "Export the entries of the selected group to a properties file.", "", icon("images/report_go.png"));
+        int last = addTask("doImportIntoGroup", "Import into Group", "Add or update entries from a properties file in one group. Other entries are not changed.", "", icon("images/report_disk.png"));
         setVisibleTasks(first, last, true);
     }
 
@@ -431,6 +432,110 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
         }
     }
 
+    /**
+     * Merges a .properties file into one group: keys from the file are added, or updated and moved
+     * into the group when they already exist. Entries that aren't in the file are not changed.
+     * Nothing is stored until Save.
+     */
+    public void doImportIntoGroup() {
+        stopEditing();
+        java.io.File file = getFrame().browseForFile("PROPERTIES");
+        if (file == null) {
+            return;
+        }
+
+        Map<String, String[]> imported = new java.util.LinkedHashMap<String, String[]>();
+        String headerGroup;
+        try {
+            org.apache.commons.configuration2.PropertiesConfiguration properties = com.mirth.connect.client.core.PropertiesConfigurationUtil.create(file);
+            headerGroup = GroupExport.groupFromHeader(properties.getLayout().getCanonicalHeaderComment(false));
+            java.util.Iterator<String> keys = properties.getKeys();
+            while (keys.hasNext()) {
+                String key = keys.next();
+                if (key == null || key.isBlank()) {
+                    continue;
+                }
+                String comment = properties.getLayout().getCanonicalComment(key, false);
+                imported.put(key, new String[] { properties.getString(key), comment == null ? "" : comment });
+            }
+        } catch (Exception e) {
+            getFrame().alertThrowable(getFrame(), e, "Error reading " + file.getName());
+            return;
+        }
+        if (imported.isEmpty()) {
+            getFrame().alertInformation(this, file.getName() + " has no entries to import.");
+            return;
+        }
+
+        int existing = 0;
+        for (Row row : rows) {
+            if (imported.containsKey(row.key)) {
+                existing++;
+            }
+        }
+
+        // Offer: the group named in the file (new if needed), then (Ungrouped) and every group.
+        List<String> options = new ArrayList<String>();
+        String newGroupOption = null;
+        if (headerGroup != null) {
+            for (String group : groups) {
+                if (group.equalsIgnoreCase(headerGroup)) {
+                    headerGroup = group;
+                    break;
+                }
+            }
+        }
+        if (headerGroup != null && !groups.contains(headerGroup)) {
+            newGroupOption = "New group: " + headerGroup;
+            options.add(newGroupOption);
+        }
+        options.add(UNGROUPED_LABEL);
+        options.addAll(groups);
+        GroupItem item = selectedItem();
+        String initial = newGroupOption != null ? newGroupOption
+                : headerGroup != null ? headerGroup
+                : item != null && item.kind == GroupItem.Kind.GROUP ? item.name : UNGROUPED_LABEL;
+
+        String message = "Import " + imported.size() + " entr" + (imported.size() == 1 ? "y" : "ies") + " from " + file.getName() + ".";
+        if (existing > 0) {
+            message += "\n" + existing + (existing == 1 ? " of these keys already exists. Its" : " of these keys already exist. Their")
+                    + " value and comment will be replaced\nand " + (existing == 1 ? "it" : "they") + " will be moved into the chosen group.";
+        }
+        message += "\nOther entries are not changed. Click Save afterwards to store the import.\n\nImport into:";
+        Object choice = JOptionPane.showInputDialog(this, message, "Import into Group", JOptionPane.PLAIN_MESSAGE, null, options.toArray(), initial);
+        if (choice == null) {
+            return;
+        }
+
+        String target;
+        if (choice.equals(newGroupOption)) {
+            target = headerGroup;
+            groups.add(target);
+        } else {
+            target = UNGROUPED_LABEL.equals(choice) ? null : (String) choice;
+        }
+
+        Map<String, Row> byKey = new java.util.HashMap<String, Row>();
+        for (Row row : rows) {
+            byKey.putIfAbsent(row.key, row);
+        }
+        for (Map.Entry<String, String[]> entry : imported.entrySet()) {
+            Row row = byKey.get(entry.getKey());
+            if (row == null) {
+                row = new Row(entry.getKey(), entry.getValue()[0] == null ? "" : entry.getValue()[0], entry.getValue()[1], target);
+                rows.add(row);
+            } else {
+                row.value = entry.getValue()[0] == null ? "" : entry.getValue()[0];
+                row.comment = entry.getValue()[1];
+                row.group = target;
+            }
+        }
+
+        filterField.setText("");
+        rebuildGroupList(target == null ? GroupItem.UNGROUPED : GroupItem.group(target));
+        setSaveEnabled(true);
+    }
+
     private void moveRows(List<Row> selected, String group) {
         for (Row row : selected) {
             row.group = group;
@@ -620,6 +725,9 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
         upButton.addActionListener(e -> moveGroup(-1));
         MirthButton downButton = new MirthButton("Down");
         downButton.addActionListener(e -> moveGroup(1));
+        MirthButton importButton = new MirthButton("Import...");
+        importButton.setToolTipText("Add or update entries from a properties file in one group.");
+        importButton.addActionListener(e -> doImportIntoGroup());
         MirthButton exportButton = new MirthButton("Export...");
         exportButton.setToolTipText("Export the entries of the selected group to a properties file.");
         exportButton.addActionListener(e -> doExportGroup());
@@ -631,8 +739,9 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
         groupPanel.add(newGroupButton, "split 3, sgx gb, growx");
         groupPanel.add(renameGroupButton, "sgx gb, growx");
         groupPanel.add(deleteGroupButton, "sgx gb, growx, wrap");
-        groupPanel.add(upButton, "split 3, sgx gb2, growx");
+        groupPanel.add(upButton, "split 4, sgx gb2, growx");
         groupPanel.add(downButton, "sgx gb2, growx");
+        groupPanel.add(importButton, "sgx gb2, growx");
         groupPanel.add(exportButton, "sgx gb2, growx");
 
         // Entries

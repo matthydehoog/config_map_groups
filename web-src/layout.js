@@ -172,3 +172,90 @@ export function exportHeader(group, all) {
     const what = all ? 'All configuration map entries' : group === null ? 'Ungrouped configuration map entries' : `Configuration map group: ${group}`;
     return `${what}\nExported by the Configuration Map Groups plugin.\nNote: the built-in Import Map replaces the WHOLE configuration map with this file.`;
 }
+
+/**
+ * Reads a .properties file the way Apache Commons Configuration does for the
+ * built-in Import Map: # and ! comment lines, line continuations, =, : or
+ * whitespace separators and \uXXXX / \n style escapes. The comment lines right
+ * above an entry become its comment (with the comment character and the spaces
+ * after it removed). Comment lines at the start of the file that are followed by
+ * a blank line are the header. A key that occurs twice keeps its last value.
+ * Returns { header, rows: [{ key, value, comment }] } in file order.
+ */
+export function parsePropertiesFile(text) {
+    const physical = String(text).replace(/^﻿/, '').split(/\r\n|\r|\n/);
+    const isComment = l => /^\s*[#!]/.test(l);
+    const stripComment = l => l.replace(/^\s*[#!]\s*/, '');
+    const endsWithContinuation = l => {
+        let n = 0;
+        for (let i = l.length - 1; i >= 0 && l[i] === '\\'; i--) n++;
+        return n % 2 === 1;
+    };
+    const unescape = s => {
+        let out = '';
+        for (let i = 0; i < s.length; i++) {
+            const c = s[i];
+            if (c !== '\\' || i === s.length - 1) { out += c; continue; }
+            const n = s[++i];
+            if (n === 't') out += '\t';
+            else if (n === 'n') out += '\n';
+            else if (n === 'r') out += '\r';
+            else if (n === 'f') out += '\f';
+            else if (n === 'u' && /^[0-9A-Fa-f]{4}$/.test(s.substr(i + 1, 4))) { out += String.fromCharCode(parseInt(s.substr(i + 1, 4), 16)); i += 4; }
+            else out += n;
+        }
+        return out;
+    };
+
+    let header = null;
+    let pending = [];        // comment lines (and '' for blank lines) since the last entry
+    let seenEntry = false;
+    const byKey = new Map();
+    for (let i = 0; i < physical.length; i++) {
+        let line = physical[i];
+        if (line.trim() === '') { pending.push(null); continue; }
+        if (isComment(line)) { pending.push(stripComment(line)); continue; }
+        line = line.replace(/^\s+/, '');
+        while (endsWithContinuation(line) && i + 1 < physical.length) {
+            line = line.slice(0, -1) + physical[++i].replace(/^\s+/, '');
+        }
+        // Key: up to the first unescaped =, : or whitespace.
+        let k = 0;
+        while (k < line.length && !/[=:\s]/.test(line[k])) k += line[k] === '\\' ? 2 : 1;
+        const rawKey = line.slice(0, k);
+        let v = k;
+        while (v < line.length && /[ \t\f]/.test(line[v])) v++;
+        if (v < line.length && (line[v] === '=' || line[v] === ':')) v++;
+        while (v < line.length && /[ \t\f]/.test(line[v])) v++;
+
+        if (!seenEntry) {
+            const lastBlank = pending.lastIndexOf(null);
+            if (lastBlank >= 0) {
+                const head = pending.slice(0, lastBlank).filter(l => l !== null);
+                if (head.length) header = head.join('\n');
+                pending = pending.slice(lastBlank + 1);
+            }
+        }
+        const comment = pending.filter(l => l !== null).join('\n');
+        const key = unescape(rawKey);
+        byKey.delete(key);
+        byKey.set(key, { key, value: unescape(line.slice(v)), comment });
+        pending = [];
+        seenEntry = true;
+    }
+    if (!seenEntry) {
+        const head = pending.filter(l => l !== null);
+        if (head.length) header = head.join('\n');
+    }
+    return { header, rows: [...byKey.values()] };
+}
+
+/** The group named in an exported file's header ("Configuration map group: X"), or null. */
+export function groupFromHeader(header) {
+    if (!header) return null;
+    for (const line of String(header).split(/\r?\n/)) {
+        const m = /^\s*Configuration map group:\s*(.*?)\s*$/.exec(line);
+        if (m && isValidGroupName(m[1])) return m[1];
+    }
+    return null;
+}

@@ -2,7 +2,8 @@
 // Run: node test/web/layout.test.mjs
 import assert from 'node:assert/strict';
 import {
-    rowsToPropertiesFile, exportHeader, propsToObject, layoutFromProps, layoutToProps, mapToRows, rowsToMap, validateRows, fingerprint, isValidGroupName
+    rowsToPropertiesFile, exportHeader, propsToObject, layoutFromProps, layoutToProps, mapToRows, rowsToMap, validateRows, fingerprint, isValidGroupName,
+    parsePropertiesFile, groupFromHeader
 } from '../../web-src/layout.js';
 
 const CP = 'com.mirth.connect.util.ConfigurationProperty';
@@ -131,5 +132,33 @@ assert.equal(countRows(registered.component(ctx)), 2, 'group filter applies');
 stateIndex = 0;
 stateOverrides = { 6: 'loading' };
 assert.ok(texts(registered.component(ctx)).includes('Loading…'));
+
+// ---- import: .properties reader
+{
+    const rowsIn = [
+        { key: 'db host', value: ' jdbc:x=1;y:2 ', comment: 'line one\nline two' },
+        { key: 'näme', value: 'Grüße\ttab\\back\nnew', comment: '' },
+        { key: 'k=v:w', value: '#not comment', comment: 'ünïcode comment' }
+    ];
+    const file = rowsToPropertiesFile(rowsIn, exportHeader('Data base', false));
+    const parsed = parsePropertiesFile(file);
+    assert.equal(groupFromHeader(parsed.header), 'Data base', 'header names the group');
+    const sortedIn = rowsIn.slice().sort((a, b) => a.key.toLowerCase().localeCompare(b.key.toLowerCase()));
+    // Leading spaces of a value are separator whitespace in .properties (same as the built-in export).
+    assert.deepEqual(parsed.rows, sortedIn.map(r => ({ ...r, value: r.value.replace(/^\s+/, '') })), 'export -> import round trip');
+
+    const p2 = parsePropertiesFile('! just one comment\nkey1:value1\n  key2   value2 \\\n    continued\nkey3\nkey1=again\n\n# trailing\n');
+    assert.equal(p2.header, null);
+    assert.deepEqual(p2.rows, [
+        { key: 'key2', value: 'value2 continued', comment: '' },
+        { key: 'key3', value: '', comment: '' },
+        { key: 'key1', value: 'again', comment: '' }
+    ]);
+    assert.equal(parsePropertiesFile('#h1\n#h2\n\n#c\na=\\u00e9').header, 'h1\nh2');
+    assert.deepEqual(parsePropertiesFile('#h1\n\n#c\na=\\u00e9').rows, [{ key: 'a', value: 'é', comment: 'c' }]);
+    assert.deepEqual(parsePropertiesFile('\uFEFF#c\r\na = b\r\n').rows, [{ key: 'a', value: 'b', comment: 'c' }]);
+    assert.equal(groupFromHeader('All configuration map entries'), null);
+    assert.equal(groupFromHeader(null), null);
+}
 
 console.log('All web panel checks passed.');
