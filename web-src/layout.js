@@ -131,3 +131,44 @@ export function fingerprint(rows) {
     return JSON.stringify(rows.filter(r => r.key.trim() !== '').map(r => [r.key, norm(r.value), norm(r.comment)])
         .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)));
 }
+
+/**
+ * A .properties file with the given rows, in the format of the built-in Export Map
+ * (key sorted, each entry's comment as # lines above it), escaped the same way
+ * Apache Commons Configuration writes it: non-ASCII characters in keys and values
+ * become \uXXXX escapes; comments are written as they are.
+ */
+export function rowsToPropertiesFile(rows, header) {
+    const hex = c => '\\u' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0');
+    const esc = (s, isKey) => {
+        let out = '';
+        for (let i = 0; i < s.length; i++) {
+            const c = s[i];
+            if (c === '\\') out += '\\\\';
+            else if (c === '\n') out += '\\n';
+            else if (c === '\r') out += '\\r';
+            else if (c === '\t') out += '\\t';
+            else if (c === '\f') out += '\\f';
+            else if (isKey && (c === ' ' || c === '=' || c === ':')) out += '\\' + c;
+            else if (c < ' ' || c > '~') out += hex(c);
+            else out += c;
+        }
+        return out;
+    };
+    const comment = text => String(text).split(/\r?\n/).map(l => '# ' + l).join('\n');
+    const sorted = rows.filter(r => r.key.trim() !== '')
+        .slice().sort((a, b) => a.key.toLowerCase().localeCompare(b.key.toLowerCase()));
+    const lines = [];
+    if (header) lines.push(comment(header), '');
+    for (const r of sorted) {
+        if (r.comment && r.comment.trim() !== '') lines.push(comment(r.comment));
+        lines.push(`${esc(r.key, true)} = ${esc(r.value ?? '', false)}`);
+    }
+    return lines.join('\n') + '\n';
+}
+
+/** Header comment for an exported group, the same wording as the Swing tab. */
+export function exportHeader(group, all) {
+    const what = all ? 'All configuration map entries' : group === null ? 'Ungrouped configuration map entries' : `Configuration map group: ${group}`;
+    return `${what}\nExported by the Configuration Map Groups plugin.\nNote: the built-in Import Map replaces the WHOLE configuration map with this file.`;
+}

@@ -2,7 +2,7 @@
 // Run: node test/web/layout.test.mjs
 import assert from 'node:assert/strict';
 import {
-    propsToObject, layoutFromProps, layoutToProps, mapToRows, rowsToMap, validateRows, fingerprint, isValidGroupName
+    rowsToPropertiesFile, exportHeader, propsToObject, layoutFromProps, layoutToProps, mapToRows, rowsToMap, validateRows, fingerprint, isValidGroupName
 } from '../../web-src/layout.js';
 
 const CP = 'com.mirth.connect.util.ConfigurationProperty';
@@ -61,6 +61,29 @@ assert.notEqual(fingerprint(rows), fingerprint([...rows, { key: 'new', value: ''
 assert.ok(isValidGroupName('Database'));
 assert.ok(!isValidGroupName(' padded'));
 assert.ok(!isValidGroupName('(ungrouped)'));
+
+// Export: the same format and escaping as the built-in Export Map (Commons Configuration).
+const file = rowsToPropertiesFile([
+    { key: 'path', value: 'C:\\data\\in', comment: '' },
+    { key: 'db_host', value: 'sql01', comment: 'Main DB' },
+    { key: 'key with=colon:', value: 'caf\u00e9', comment: 'two\nlines' },
+    { key: '', value: '', comment: '' }
+], exportHeader('Database', false));
+assert.equal(file, [
+    '# Configuration map group: Database',
+    '# Exported by the Configuration Map Groups plugin.',
+    '# Note: the built-in Import Map replaces the WHOLE configuration map with this file.',
+    '',
+    '# Main DB',
+    'db_host = sql01',
+    '# two',
+    '# lines',
+    'key\\ with\\=colon\\: = caf\\u00E9',
+    'path = C:\\\\data\\\\in',
+    ''
+].join('\n'));
+assert.match(exportHeader(null, false), /^Ungrouped/);
+assert.match(exportHeader(null, true), /^All configuration map entries/);
 
 // ---------------------------------------------------------------- render smoke test
 // A stand-in for platform.React: runs the component once with hooks replaced by

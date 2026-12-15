@@ -135,6 +135,47 @@ function fingerprint(rows) {
         .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)));
 }
 
+/**
+ * A .properties file with the given rows, in the format of the built-in Export Map
+ * (key sorted, each entry's comment as # lines above it), escaped the same way
+ * Apache Commons Configuration writes it: non-ASCII characters in keys and values
+ * become \uXXXX escapes; comments are written as they are.
+ */
+function rowsToPropertiesFile(rows, header) {
+    const hex = c => '\\u' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0');
+    const esc = (s, isKey) => {
+        let out = '';
+        for (let i = 0; i < s.length; i++) {
+            const c = s[i];
+            if (c === '\\') out += '\\\\';
+            else if (c === '\n') out += '\\n';
+            else if (c === '\r') out += '\\r';
+            else if (c === '\t') out += '\\t';
+            else if (c === '\f') out += '\\f';
+            else if (isKey && (c === ' ' || c === '=' || c === ':')) out += '\\' + c;
+            else if (c < ' ' || c > '~') out += hex(c);
+            else out += c;
+        }
+        return out;
+    };
+    const comment = text => String(text).split(/\r?\n/).map(l => '# ' + l).join('\n');
+    const sorted = rows.filter(r => r.key.trim() !== '')
+        .slice().sort((a, b) => a.key.toLowerCase().localeCompare(b.key.toLowerCase()));
+    const lines = [];
+    if (header) lines.push(comment(header), '');
+    for (const r of sorted) {
+        if (r.comment && r.comment.trim() !== '') lines.push(comment(r.comment));
+        lines.push(`${esc(r.key, true)} = ${esc(r.value ?? '', false)}`);
+    }
+    return lines.join('\n') + '\n';
+}
+
+/** Header comment for an exported group, the same wording as the Swing tab. */
+function exportHeader(group, all) {
+    const what = all ? 'All configuration map entries' : group === null ? 'Ungrouped configuration map entries' : `Configuration map group: ${group}`;
+    return `${what}\nExported by the Configuration Map Groups plugin.\nNote: the built-in Import Map replaces the WHOLE configuration map with this file.`;
+}
+
 // ---- web-src/panel.js ----
 // Config Map Groups tab for the OIE web administrator (Web Support plugin).
 // Plain JavaScript (no build step): React comes from platform.React and the
@@ -157,7 +198,7 @@ export function register(platform) {
     const h = React.createElement;
     const { useState, useEffect, useRef } = React;
     const api = platform.api;
-    const { taskButton, toast, confirmDialog, promptDialog } = platform.ui;
+    const { taskButton, toast, confirmDialog, promptDialog, saveFile, downloadFile } = platform.ui;
 
     function ConfigMapGroupsPanel({ setTasks, setSave, markDirty, markClean }) {
         const [rows, setRows] = useState([]);
@@ -171,6 +212,8 @@ export function register(platform) {
         const [busy, setBusy] = useState(false);
         const [dropTarget, setDropTarget] = useState(null);
         const loadedRef = useRef('');
+        const selectedRef = useRef(selectedGroup);
+        selectedRef.current = selectedGroup;
         const stateRef = useRef({ rows, groups });
         stateRef.current = { rows, groups };
         const mounted = useRef(true);
@@ -254,7 +297,8 @@ export function register(platform) {
             setTasks(`${TAB_LABEL} Tasks`, [
                 taskButton('Refresh', 'refresh', () => refresh(), { group: TASK_GROUP, task: 'doRefresh', disabled: busy }),
                 taskButton('Save', 'save', () => save(), { group: TASK_GROUP, task: 'doSave', primary: true, disabled: busy || phase !== 'ready' }),
-                taskButton('New Group', 'plus', () => newGroup(), { disabled: phase !== 'ready' })
+                taskButton('New Group', 'plus', () => newGroup(), { disabled: phase !== 'ready' }),
+                taskButton('Export Group', 'export', () => exportGroup(selectedRef.current), { disabled: phase !== 'ready' })
             ]);
         }, [busy, phase]);
 
@@ -300,6 +344,27 @@ export function register(platform) {
             setRows(rs => rs.map(r => (r.group === name ? { ...r, group: null } : r)));
             setSelectedGroup(NONE);
             dirty();
+        }
+
+        // Exports what the tab shows (unsaved edits included) for one group, the
+        // ungrouped entries or all entries, as a .properties file.
+        async function exportGroup(id) {
+            const { rows: current } = stateRef.current;
+            const all = id === ALL;
+            const group = all || id === NONE ? null : id;
+            const selected = current.filter(r => r.key.trim() !== '' && (all || (group === null ? !r.group : r.group === group)));
+            const label = all ? 'All entries' : group === null ? UNGROUPED : group;
+            if (!selected.length) { toast(`"${label}" has no entries to export.`, 'warn'); return; }
+            const name = (all ? 'configuration-map' : 'configmap-' + (group === null ? 'ungrouped' : group.replace(/[^A-Za-z0-9._-]+/g, '_'))) + '.properties';
+            const text = rowsToPropertiesFile(selected, exportHeader(group, all));
+            try {
+                if (saveFile) await saveFile(name, 'text/plain', text);
+                else downloadFile(name, text, 'text/plain');
+                toast(`Exported ${selected.length} ${selected.length === 1 ? 'entry' : 'entries'} from "${label}"`);
+            } catch (e) {
+                if (e && e.name === 'AbortError') return;
+                toast(`Export failed: ${e.message || e}`, 'error');
+            }
         }
 
         function moveGroup(name, delta) {
@@ -375,6 +440,7 @@ export function register(platform) {
             h('button', { className: 'btn', title: 'Move up', onClick: () => moveGroup(id, -1), style: { padding: '0 5px' } }, '▲'),
             h('button', { className: 'btn', title: 'Move down', onClick: () => moveGroup(id, 1), style: { padding: '0 5px' } }, '▼'),
             h('button', { className: 'btn', title: 'Rename', onClick: () => renameGroup(id), style: { padding: '0 5px' } }, '✎'),
+            h('button', { className: 'btn', title: 'Export group', onClick: () => exportGroup(id), style: { padding: '0 5px' } }, '⇩'),
             h('button', { className: 'btn btn-danger', title: 'Delete group', onClick: () => deleteGroup(id), style: { padding: '0 5px' } }, '✕')
         ) : null);
 
@@ -434,6 +500,7 @@ export function register(platform) {
                         h('input', { type: 'checkbox', checked: showValues, onChange: e => setShowValues(e.target.checked) }), 'Show values'),
                     h('button', { className: 'btn', onClick: addEntry }, '+ Add'),
                     h('button', { className: 'btn', onClick: removeChecked, disabled: !checked.size }, 'Remove'),
+                    h('button', { className: 'btn', title: 'Export the entries shown in this group to a .properties file', onClick: () => exportGroup(selectedGroup) }, 'Export'),
                     moveSelect),
                 table,
                 visible.length === 0 ? h('div', { className: 'hint', style: { padding: 12 } }, 'No entries here.') : null));

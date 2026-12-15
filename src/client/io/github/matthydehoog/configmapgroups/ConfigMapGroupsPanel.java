@@ -104,7 +104,8 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
         int first = addTask("doNewGroup", "New Group", "Create a new configuration map group.", "", icon("images/add.png"));
         addTask("doRenameGroup", "Rename Group", "Rename the selected group.", "", icon("images/application_form_edit.png"));
         addTask("doDeleteGroup", "Delete Group", "Delete the selected group. Its entries are kept and become ungrouped.", "", icon("images/delete.png"));
-        int last = addTask("doMoveEntries", "Move Entries", "Move the selected entries to another group.", "", icon("images/table_edit.png"));
+        addTask("doMoveEntries", "Move Entries", "Move the selected entries to another group.", "", icon("images/table_edit.png"));
+        int last = addTask("doExportGroup", "Export Group", "Export the entries of the selected group to a properties file.", "", icon("images/report_go.png"));
         setVisibleTasks(first, last, true);
     }
 
@@ -383,6 +384,53 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
         moveRows(selected, UNGROUPED_LABEL.equals(choice) ? null : (String) choice);
     }
 
+    /**
+     * Exports the entries of the selected group (or All entries / Ungrouped) as a .properties file,
+     * in the same format as the built-in Export Map. It exports what the tab shows, including
+     * changes that are not saved yet.
+     */
+    public void doExportGroup() {
+        stopEditing();
+        GroupItem item = selectedItem();
+        if (item == null) {
+            getFrame().alertInformation(this, "Select a group to export.");
+            return;
+        }
+        List<Row> selected = new ArrayList<Row>();
+        for (Row row : rows) {
+            if (item.matches(row) && !row.key.isBlank()) {
+                selected.add(row);
+            }
+        }
+        if (selected.isEmpty()) {
+            getFrame().alertInformation(this, "\"" + item.name + "\" has no entries to export.");
+            return;
+        }
+
+        String defaultName = item.kind == GroupItem.Kind.ALL ? "configuration-map" : "configmap-" + item.name.replaceAll("[^A-Za-z0-9._-]+", "_");
+        java.io.File file = getFrame().createFileForExport(defaultName, "PROPERTIES");
+        if (file == null) {
+            return;
+        }
+        try {
+            org.apache.commons.configuration2.PropertiesConfiguration properties = com.mirth.connect.client.core.PropertiesConfigurationUtil.create();
+            org.apache.commons.configuration2.PropertiesConfigurationLayout layout = properties.getLayout();
+            layout.setHeaderComment(GroupExport.headerComment(item.kind == GroupItem.Kind.GROUP ? item.name : null, item.kind == GroupItem.Kind.ALL));
+            Map<String, Row> sorted = new TreeMap<String, Row>(String.CASE_INSENSITIVE_ORDER);
+            for (Row row : selected) {
+                sorted.put(row.key, row);
+            }
+            for (Row row : sorted.values()) {
+                properties.setProperty(row.key, row.value);
+                layout.setComment(row.key, row.comment.isBlank() ? null : row.comment);
+            }
+            com.mirth.connect.client.core.PropertiesConfigurationUtil.saveTo(properties, file);
+            getFrame().alertInformation(this, "Exported " + sorted.size() + " entr" + (sorted.size() == 1 ? "y" : "ies") + " to " + file.getName() + ".");
+        } catch (Exception e) {
+            getFrame().alertThrowable(getFrame(), e, "Error exporting configuration map group");
+        }
+    }
+
     private void moveRows(List<Row> selected, String group) {
         for (Row row : selected) {
             row.group = group;
@@ -572,6 +620,9 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
         upButton.addActionListener(e -> moveGroup(-1));
         MirthButton downButton = new MirthButton("Down");
         downButton.addActionListener(e -> moveGroup(1));
+        MirthButton exportButton = new MirthButton("Export...");
+        exportButton.setToolTipText("Export the entries of the selected group to a properties file.");
+        exportButton.addActionListener(e -> doExportGroup());
 
         JPanel groupPanel = new JPanel(new MigLayout("fill, insets 0", "[grow]", "[grow][][]"));
         groupPanel.setBackground(Color.WHITE);
@@ -580,8 +631,9 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
         groupPanel.add(newGroupButton, "split 3, sgx gb, growx");
         groupPanel.add(renameGroupButton, "sgx gb, growx");
         groupPanel.add(deleteGroupButton, "sgx gb, growx, wrap");
-        groupPanel.add(upButton, "split 2, sgx gb2, growx");
+        groupPanel.add(upButton, "split 3, sgx gb2, growx");
         groupPanel.add(downButton, "sgx gb2, growx");
+        groupPanel.add(exportButton, "sgx gb2, growx");
 
         // Entries
         tableModel = new EntryTableModel();
