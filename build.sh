@@ -7,7 +7,7 @@
 set -euo pipefail
 
 OIE_HOME="${1:?Usage: ./build.sh <path to your OIE install, the folder with server-lib and client-lib>}"
-VERSION="0.1.0"
+VERSION="0.2.0"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 BUILD="$HERE/build"
 
@@ -27,6 +27,12 @@ javac --release 17 -proc:none -d "$BUILD/classes/client" -cp "$CP" $(find "$HERE
 jar --create --file "$BUILD/dist/configmapgroups/configmapgroups-server.jar" -C "$BUILD/classes/server" .
 jar --create --file "$BUILD/dist/configmapgroups/configmapgroups-client.jar" -C "$BUILD/classes/client" .
 cp "$HERE/plugin.xml" "$BUILD/dist/configmapgroups/"
+
+# Web admin half (served by the Web Support plugin). webadmin/web/plugin.js is
+# committed; rebuild it with `node tools/build-web.mjs` after editing web-src/.
+mkdir -p "$BUILD/dist/configmapgroups/webadmin/web"
+cp "$HERE/webadmin/plugin.json" "$BUILD/dist/configmapgroups/webadmin/"
+cp "$HERE/webadmin/web/plugin.js" "$BUILD/dist/configmapgroups/webadmin/web/"
 
 # Optional: sign the client jar if your Administrator launcher requires signed jars.
 #   jarsigner -keystore my.jks "$BUILD/dist/configmapgroups/configmapgroups-client.jar" myalias

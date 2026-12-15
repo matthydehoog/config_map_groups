@@ -2,12 +2,31 @@
 
 This plugin adds a **Config Map Groups** tab under Settings. It shows the configuration map in groups, similar to channel groups.
 
+The tab is available in two places:
+
+- In the Swing Administrator.
+- In the OIE web administrator, when the [Web Support](https://github.com/gibson9583/oie-web-support-plugin) extension (1.4.0 or later) is installed. The web tab is under Manage > Settings.
+
+Both tabs read and write the same stored groups, so you can use either one.
+
+## Swing Administrator
+
 - Use **New**, **Rename**, **Delete**, **Up** and **Down** to manage groups. The same actions are also in the task pane.
 - To move entries to another group, drag them onto a group, pick a group in the **Group** column, or select entries and click **Move...**.
 - **All entries** shows every key. **(Ungrouped)** shows keys that are not in a group yet, such as keys added in the built-in Configuration Map tab.
 - You can filter by key or comment, and show or hide values. Values can be edited the same way as in the built-in tab.
 
 Groups only change how keys are shown. Keys stay flat, so `$cfg('key')`, `configurationMap.get('key')` and `${key}` keep working as before. Deleting a group keeps its entries; they become ungrouped.
+
+## Web administrator
+
+The web tab works the same way as the Swing tab:
+
+- On the left you have All entries, (Ungrouped) and your groups. Each group has buttons to move it up or down, rename it and delete it, and there is a **New group** button.
+- To move entries to another group, drag the rows onto a group, choose a group in the Group column, or tick the rows and use **Move selected to...**.
+- Use **Refresh**, **Save** and **New Group** in the task pane. Refresh asks before it throws away unsaved changes.
+
+The web half is the `webadmin/` folder inside the extension zip. Web Support serves it from the engine, so there is nothing to install in the web administrator itself. After you install or update the extension, restart OIE and reload the browser.
 
 ## How it stores data
 
@@ -17,7 +36,7 @@ Groups only change how keys are shown. Keys stay flat, so `$cfg('key')`, `config
 
 ## Install
 
-1. In the Administrator, go to **Extensions** > **Install Extension** and choose `configmapgroups-0.1.0.zip`.
+1. In the Administrator, go to **Extensions** > **Install Extension** and choose `configmapgroups-0.2.0.zip`.
 2. Restart the OIE server, then log in to the Administrator again.
 
 The plugin is marked compatible with OIE 4.6.0, 4.6.1, 4.7.0 and 4.7.1 (the `mirthVersion` entry in `plugin.xml`). OIE only loads a plugin whose list contains its exact version, so add other versions there if you need them.
@@ -32,12 +51,19 @@ You need JDK 17 or newer and an installed OIE (the folder that contains `server-
 ./build.sh /opt/oie
 ```
 
-The zip is written to `build/configmapgroups-0.1.0.zip`.
+The zip is written to `build/configmapgroups-0.2.0.zip`.
 
-To run the checks for the stored group layout:
+The web tab is plain JavaScript and needs no npm packages. Its source is in `web-src/`. The web administrator loads a plugin as one file, so `tools/build-web.mjs` combines the source into `webadmin/web/plugin.js`, and that built file is committed. After you edit `web-src/`, rebuild it with Node 18 or newer:
 
 ```
-./test.sh /opt/oie
+node tools/build-web.mjs
+```
+
+To run the checks:
+
+```
+./test.sh /opt/oie                  # stored group layout (Java)
+node test/web/layout.test.mjs       # web tab helpers and a render check
 ```
 
 ## License

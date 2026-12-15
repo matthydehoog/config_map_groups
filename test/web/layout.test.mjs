@@ -1,0 +1,112 @@
+// Node tests for the web panel's helpers and a render smoke test.
+// Run: node test/web/layout.test.mjs
+import assert from 'node:assert/strict';
+import {
+    propsToObject, layoutFromProps, layoutToProps, mapToRows, rowsToMap, validateRows, fingerprint, isValidGroupName
+} from '../../web-src/layout.js';
+
+const CP = 'com.mirth.connect.util.ConfigurationProperty';
+
+// Plugin properties exactly as the engine returns them as JSON (also what the Swing tab writes).
+const rawProps = { property: [
+    { '@name': 'assignments', $: '{"db_host":"Database","db_port":"Database","hl7_adt_port":"HL7 ports","gone":"Missing"}' },
+    { '@name': 'groups', $: '["Database","HL7 ports"]' },
+    { '@name': 'layoutVersion', $: 1 }
+] };
+const props = propsToObject(rawProps);
+assert.equal(props.layoutVersion, '1');
+const layout = layoutFromProps(props);
+assert.deepEqual(layout.groups, ['Database', 'HL7 ports']);
+assert.deepEqual(layout.assignments, { db_host: 'Database', db_port: 'Database', hl7_adt_port: 'HL7 ports' });
+
+// A single property arrives as a bare object, not a list.
+assert.deepEqual(propsToObject({ property: { '@name': 'groups', $: '["A"]' } }), { groups: '["A"]' });
+assert.deepEqual(layoutFromProps(propsToObject(null)), { groups: [], assignments: {} });
+assert.throws(() => layoutFromProps({ groups: 'not json' }), /could not be read/);
+
+// Configuration map as the engine returns it as JSON (numbers come back unquoted, null comments).
+const rawMap = { map: { entry: [
+    { string: 'smtp_server', [CP]: { value: 'mail.local', comment: null } },
+    { string: 'db_port', [CP]: { value: 1433, comment: null } },
+    { string: 'db_host', [CP]: { value: 'sql01', comment: 'Main DB' } },
+    { string: 'hl7_adt_port', [CP]: { value: 6662, comment: 'ADT inbound' } }
+] } };
+const rows = mapToRows(rawMap, layout.assignments);
+assert.deepEqual(rows.map(r => r.key), ['db_host', 'db_port', 'hl7_adt_port', 'smtp_server']);
+assert.equal(rows[1].value, '1433');
+assert.equal(rows[3].comment, '');
+assert.equal(rows[3].group, null);
+assert.equal(rows[2].group, 'HL7 ports');
+
+// A single-entry map arrives as a bare object.
+assert.equal(mapToRows({ map: { entry: { string: 'k', [CP]: { value: 'v' } } } }, {}).length, 1);
+
+const body = rowsToMap(rows);
+assert.equal(body.entry.length, 4);
+assert.deepEqual(body.entry[0], { string: 'db_host', [CP]: { value: 'sql01', comment: 'Main DB' } });
+
+const out = layoutToProps(layout.groups, [...rows, { key: '', group: 'Database' }]);
+const outProps = propsToObject(out);
+assert.deepEqual(JSON.parse(outProps.assignments), { db_host: 'Database', db_port: 'Database', hl7_adt_port: 'HL7 ports' });
+assert.deepEqual(JSON.parse(outProps.groups), ['Database', 'HL7 ports']);
+
+assert.equal(validateRows(rows), null);
+assert.match(validateRows([...rows, { key: '', value: 'x', comment: '' }]), /Blank keys/);
+assert.match(validateRows([...rows, { key: 'db_host', value: '', comment: '' }]), /more than once: db_host/);
+
+// Null and blank comments count as the same, so a server round trip doesn't look like a change.
+assert.equal(fingerprint(rows), fingerprint(mapToRows(rawMap, {}).reverse()));
+assert.notEqual(fingerprint(rows), fingerprint([...rows, { key: 'new', value: '', comment: '' }]));
+
+assert.ok(isValidGroupName('Database'));
+assert.ok(!isValidGroupName(' padded'));
+assert.ok(!isValidGroupName('(ungrouped)'));
+
+// ---------------------------------------------------------------- render smoke test
+// A stand-in for platform.React: runs the component once with hooks replaced by
+// plain values, so every element-building path executes without a browser.
+let registered;
+let stateOverrides;
+let stateIndex;
+const fakeReact = {
+    createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity) }),
+    useState: init => {
+        const i = stateIndex++;
+        const v = i in stateOverrides ? stateOverrides[i] : (typeof init === 'function' ? init() : init);
+        return [v, () => {}];
+    },
+    useEffect: () => {},
+    useRef: v => ({ current: v })
+};
+const platform = {
+    React: fakeReact,
+    api: {},
+    ui: { taskButton: () => null, toast: () => {}, confirmDialog: async () => true, promptDialog: async () => null },
+    registerSettingsPanel: p => { registered = p; }
+};
+const { register } = await import('../../webadmin/web/plugin.js');
+register(platform);
+assert.equal(registered.label, 'Config Map Groups');
+
+const noop = () => {};
+const ctx = { setTasks: noop, setSave: noop, markDirty: noop, markClean: noop };
+const texts = node => (node && typeof node === 'object' ? (node.children || []).flatMap(texts) : node === null || node === undefined || node === false ? [] : [String(node)]);
+
+// State order in the component: rows, groups, selectedGroup, checked, filter, showValues, phase, ...
+stateIndex = 0;
+stateOverrides = { 0: rows.map((r, i) => ({ ...r, _id: i + 1 })), 1: layout.groups, 6: 'ready' };
+let tree = registered.component(ctx);
+let all = texts(tree);
+assert.ok(all.includes('All entries') && all.includes('Database') && all.includes('HL7 ports'), 'group list renders');
+const countRows = node => (node && typeof node === 'object' ? (node.type === 'tr' && node.props.draggable ? 1 : 0) + (node.children || []).reduce((n, c) => n + countRows(c), 0) : 0);
+assert.equal(countRows(tree), 4, 'all entries shown');
+
+stateIndex = 0;
+stateOverrides = { 0: stateOverrides[0], 1: layout.groups, 2: 'Database', 6: 'ready' };
+assert.equal(countRows(registered.component(ctx)), 2, 'group filter applies');
+
+stateIndex = 0;
+stateOverrides = { 6: 'loading' };
+assert.ok(texts(registered.component(ctx)).includes('Loading…'));
+
+console.log('All web panel checks passed.');
