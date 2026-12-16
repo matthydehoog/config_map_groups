@@ -634,27 +634,38 @@ export function register(platform) {
                 outline: dropTarget === id ? '1px dashed currentColor' : 'none'
             }
         },
-        isGroup ? h('span', { style: { color: '#d9a400' } }, '●') : null,
-        h('span', { style: { flex: 1 } }, label),
-        h('span', { className: 'hint', style: { margin: 0 } }, String(count(id))),
-        isGroup ? h('span', { style: { display: 'flex', gap: 2 }, onClick: e => e.stopPropagation() },
-            h('button', { className: 'btn', title: 'Move up', disabled: !canEdit, onClick: () => moveGroup(id, -1), style: { padding: '0 5px' } }, '▲'),
-            h('button', { className: 'btn', title: 'Move down', disabled: !canEdit, onClick: () => moveGroup(id, 1), style: { padding: '0 5px' } }, '▼'),
-            h('button', { className: 'btn', title: 'Rename', disabled: !canEdit, onClick: () => renameGroup(id), style: { padding: '0 5px' } }, '✎'),
-            h('button', { className: 'btn', title: 'Import into group', disabled: !canEdit, onClick: () => importIntoGroup(id), style: { padding: '0 5px' } }, '⇧'),
-            h('button', { className: 'btn', title: 'Export group', onClick: () => exportGroup(id), style: { padding: '0 5px' } }, '⇩'),
-            h('button', { className: 'btn btn-danger', title: 'Delete group', disabled: !canEdit, onClick: () => deleteGroup(id), style: { padding: '0 5px' } }, '✕')
-        ) : null);
+        isGroup ? h('span', { style: { color: '#d9a400', flex: 'none' } }, '●') : null,
+        h('span', { title: label, style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, label),
+        h('span', { className: 'hint', style: { margin: 0, flex: 'none' } }, String(count(id))));
 
-        const groupPanel = h('div', { className: 'panel', style: { width: 300, flex: '0 0 300px', display: 'flex', flexDirection: 'column' } },
-            h('div', { className: 'panel-header' }, 'Groups'),
-            h('div', { className: 'panel-body', style: { flex: 1, overflow: 'auto' } },
+        // Group actions work on the selected group, so each row stays one line.
+        const groupSelected = groups.includes(selectedGroup);
+        const groupIndex = groups.indexOf(selectedGroup);
+        const toolButton = (title, label, onClick, enabled, extra = {}) => h('button', {
+            className: 'btn' + (extra.danger ? ' btn-danger' : ''), title, disabled: !enabled, onClick,
+            style: { padding: '0 6px', minWidth: 24 }
+        }, label);
+        const groupTools = h('span', { className: 'panel-tools' },
+            toolButton('New group', '+', newGroup, canEdit),
+            toolButton('Move the selected group up', '▲', () => moveGroup(selectedGroup, -1), canEdit && groupSelected && groupIndex > 0),
+            toolButton('Move the selected group down', '▼', () => moveGroup(selectedGroup, 1), canEdit && groupSelected && groupIndex < groups.length - 1),
+            toolButton('Rename the selected group', '✎', () => renameGroup(selectedGroup), canEdit && groupSelected),
+            toolButton('Delete the selected group (its entries become ungrouped)', '✕', () => deleteGroup(selectedGroup), canEdit && groupSelected, { danger: true }));
+
+        const groupPanel = h('div', {
+            className: 'panel',
+            style: {
+                flex: '1 1 240px', minWidth: 200, margin: 0, display: 'flex', flexDirection: 'column',
+                position: 'sticky', top: 0, maxHeight: 'calc(100vh - 140px)'
+            }
+        },
+            h('div', { className: 'panel-header' }, 'Groups', groupTools),
+            h('div', { className: 'panel-body', style: { flex: 1, minHeight: 0, overflow: 'auto', padding: 6 } },
                 h('ul', { style: { listStyle: 'none', margin: 0, padding: 0 } },
                     groupItem(ALL, 'All entries', false),
                     groupItem(NONE, UNGROUPED, false),
                     groups.map(g => groupItem(g, g, true))),
-                canEdit ? h('button', { className: 'btn', style: { marginTop: 10 }, onClick: newGroup }, '+ New group') : null,
-                h('div', { className: 'hint' }, 'Drag entries onto a group to move them.')));
+                h('div', { className: 'hint', style: { padding: '6px 8px 2px' } }, 'Drag entries onto a group to move them.')));
 
         const allVisibleChecked = visible.length > 0 && visible.every(r => checked.has(r._id));
         const toggleAll = () => setChecked(allVisibleChecked ? new Set() : new Set(visible.map(r => r._id)));
@@ -692,7 +703,7 @@ export function register(platform) {
         h('option', { value: NONE }, UNGROUPED),
         groups.map(g => h('option', { key: g, value: g }, g)));
 
-        const entryPanel = h('div', { className: 'panel', style: { flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' } },
+        const entryPanel = h('div', { className: 'panel', style: { flex: '999 1 520px', minWidth: 0, margin: 0, display: 'flex', flexDirection: 'column' } },
             h('div', { className: 'panel-header' },
                 selectedGroup === ALL ? 'All entries' : selectedGroup === NONE ? UNGROUPED : selectedGroup),
             h('div', { className: 'panel-body', style: { flex: 1, overflow: 'auto' } },
@@ -708,7 +719,8 @@ export function register(platform) {
                 table,
                 visible.length === 0 ? h('div', { className: 'hint', style: { padding: 12 } }, 'No entries here.') : null));
 
-        return h('div', { className: 'view', style: { display: 'flex', gap: 12, alignItems: 'stretch', minHeight: 400 } }, groupPanel, entryPanel);
+        // Row layout set explicitly: the web admin's own classes (.view) stack children in a column.
+        return h('div', { style: { display: 'flex', flexDirection: 'row', flexWrap: 'wrap', gap: 12, alignItems: 'flex-start' } }, groupPanel, entryPanel);
     }
 
     platform.registerSettingsPanel({ id: 'configmapgroups', label: TAB_LABEL, component: ConfigMapGroupsPanel });
