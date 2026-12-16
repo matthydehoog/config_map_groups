@@ -132,11 +132,33 @@ export function fingerprint(rows) {
         .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)));
 }
 
+/** File extension of group export files. */
+export const GROUP_FILE_EXTENSION = 'cmgroup';
+
 /**
- * A .properties file with the given rows, in the format of the built-in Export Map
- * (key sorted, each entry's comment as # lines above it), escaped the same way
- * Apache Commons Configuration writes it: non-ASCII characters in keys and values
- * become \uXXXX escapes; comments are written as they are.
+ * Group export files carry this as an include line. Commons Configuration, which the
+ * built-in Import Map uses (and the web admin's copy of it), can't resolve it and
+ * refuses the file, so a group file can't replace the whole configuration map by
+ * accident. Import into Group skips the line. Same text as GroupExport.MARKER.
+ */
+export const GROUP_FILE_MARKER = 'Configuration Map Groups export. Import it with Import into Group in the Config Map Groups tab. Import Map would replace the whole configuration map.';
+
+const isMarkerLine = line => {
+    const m = /^\s*include\s*[=:]\s*(.*)$/.exec(line);
+    return !!m && m[1].trim() === GROUP_FILE_MARKER;
+};
+
+/** True if the text is a group export file (it has the marker include line). */
+export function isGroupFile(text) {
+    return String(text).split(/\r\n|\r|\n/).some(isMarkerLine);
+}
+
+/**
+ * A group export file (.cmgroup) with the given rows: the header as # lines, the
+ * marker include line, then the entries sorted by key with their comments as # lines
+ * above them. Keys and values are escaped like Apache Commons Configuration writes
+ * them (non-ASCII as \uXXXX); comments are written as they are. Byte for byte the
+ * same as the Swing tab's export (GroupExport.write).
  */
 export function rowsToPropertiesFile(rows, header) {
     const hex = c => '\\u' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0');
@@ -160,6 +182,7 @@ export function rowsToPropertiesFile(rows, header) {
         .slice().sort((a, b) => a.key.toLowerCase().localeCompare(b.key.toLowerCase()));
     const lines = [];
     if (header) lines.push(comment(header), '');
+    lines.push(`include = ${GROUP_FILE_MARKER}`, '');
     for (const r of sorted) {
         if (r.comment && r.comment.trim() !== '') lines.push(comment(r.comment));
         lines.push(`${esc(r.key, true)} = ${esc(r.value ?? '', false)}`);
@@ -170,7 +193,7 @@ export function rowsToPropertiesFile(rows, header) {
 /** Header comment for an exported group, the same wording as the Swing tab. */
 export function exportHeader(group, all) {
     const what = all ? 'All configuration map entries' : group === null ? 'Ungrouped configuration map entries' : `Configuration map group: ${group}`;
-    return `${what}\nExported by the Configuration Map Groups plugin.\nNote: the built-in Import Map replaces the WHOLE configuration map with this file.`;
+    return `${what}\nExported by the Configuration Map Groups plugin.\nImport this file with Import into Group in the Config Map Groups tab. The built-in Import Map refuses it.`;
 }
 
 /**
@@ -215,6 +238,7 @@ export function parsePropertiesFile(text) {
         let line = physical[i];
         if (line.trim() === '') { pending.push(null); continue; }
         if (isComment(line)) { pending.push(stripComment(line)); continue; }
+        if (isMarkerLine(line)) { pending.push(null); continue; }
         line = line.replace(/^\s+/, '');
         while (endsWithContinuation(line) && i + 1 < physical.length) {
             line = line.slice(0, -1) + physical[++i].replace(/^\s+/, '');

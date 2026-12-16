@@ -8,7 +8,7 @@
 import {
     PLUGIN_NAME, UNGROUPED, propsToObject, layoutFromProps, layoutToProps,
     mapToRows, rowsToMap, validateRows, fingerprint, isValidGroupName,
-    rowsToPropertiesFile, exportHeader, parsePropertiesFile, groupFromHeader
+    rowsToPropertiesFile, exportHeader, parsePropertiesFile, groupFromHeader, GROUP_FILE_EXTENSION
 } from './layout.js';
 
 const TAB_LABEL = 'Config Map Groups';
@@ -204,7 +204,7 @@ export function register(platform) {
         }
 
         // Exports what the tab shows (unsaved edits included) for one group, the
-        // ungrouped entries or all entries, as a .properties file.
+        // ungrouped entries or all entries, as a group file (.cmgroup).
         async function exportGroup(id) {
             const { rows: current } = stateRef.current;
             const all = id === ALL;
@@ -212,7 +212,7 @@ export function register(platform) {
             const selected = current.filter(r => r.key.trim() !== '' && (all || (group === null ? !r.group : r.group === group)));
             const label = all ? 'All entries' : group === null ? UNGROUPED : group;
             if (!selected.length) { toast(`"${label}" has no entries to export.`, 'warn'); return; }
-            const name = (all ? 'configuration-map' : 'configmap-' + (group === null ? 'ungrouped' : group.replace(/[^A-Za-z0-9._-]+/g, '_'))) + '.properties';
+            const name = (all ? 'configuration-map' : 'configmap-' + (group === null ? 'ungrouped' : group.replace(/[^A-Za-z0-9._-]+/g, '_'))) + '.' + GROUP_FILE_EXTENSION;
             const text = rowsToPropertiesFile(selected, exportHeader(group, all));
             try {
                 if (saveFile) await saveFile(name, 'text/plain', text);
@@ -232,7 +232,7 @@ export function register(platform) {
             if (!mayEdit()) return;
             if (!pickFile) { toast('This version of the web administrator cannot open files.', 'error'); return; }
             let file;
-            try { file = await pickFile('.properties,text/plain'); } catch (e) { toast(`Could not read the file: ${e.message || e}`, 'error'); return; }
+            try { file = await pickFile('.' + GROUP_FILE_EXTENSION + ',.properties'); } catch (e) { toast(`Could not read the file: ${e.message || e}`, 'error'); return; }
             if (!file) return;
             let parsed;
             try { parsed = parsePropertiesFile(file.content); } catch (e) { toast(`Could not read ${file.name}: ${e.message || e}`, 'error'); return; }
@@ -418,8 +418,8 @@ export function register(platform) {
                         h('input', { type: 'checkbox', checked: showValues, onChange: e => setShowValues(e.target.checked) }), 'Show values'),
                     h('button', { className: 'btn', onClick: addEntry, disabled: !canEdit }, '+ Add'),
                     h('button', { className: 'btn', onClick: removeChecked, disabled: !checked.size || !canEdit }, 'Remove'),
-                    h('button', { className: 'btn', title: 'Import a .properties file into this group', disabled: !canEdit, onClick: () => importIntoGroup(selectedGroup) }, 'Import'),
-                    h('button', { className: 'btn', title: 'Export the entries shown in this group to a .properties file', onClick: () => exportGroup(selectedGroup) }, 'Export'),
+                    h('button', { className: 'btn', title: 'Import a .cmgroup or .properties file into this group', disabled: !canEdit, onClick: () => importIntoGroup(selectedGroup) }, 'Import'),
+                    h('button', { className: 'btn', title: 'Export the entries shown in this group to a .cmgroup file', onClick: () => exportGroup(selectedGroup) }, 'Export'),
                     moveSelect),
                 table,
                 visible.length === 0 ? h('div', { className: 'hint', style: { padding: 12 } }, 'No entries here.') : null));

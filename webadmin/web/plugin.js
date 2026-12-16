@@ -135,11 +135,33 @@ function fingerprint(rows) {
         .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)));
 }
 
+/** File extension of group export files. */
+const GROUP_FILE_EXTENSION = 'cmgroup';
+
 /**
- * A .properties file with the given rows, in the format of the built-in Export Map
- * (key sorted, each entry's comment as # lines above it), escaped the same way
- * Apache Commons Configuration writes it: non-ASCII characters in keys and values
- * become \uXXXX escapes; comments are written as they are.
+ * Group export files carry this as an include line. Commons Configuration, which the
+ * built-in Import Map uses (and the web admin's copy of it), can't resolve it and
+ * refuses the file, so a group file can't replace the whole configuration map by
+ * accident. Import into Group skips the line. Same text as GroupExport.MARKER.
+ */
+const GROUP_FILE_MARKER = 'Configuration Map Groups export. Import it with Import into Group in the Config Map Groups tab. Import Map would replace the whole configuration map.';
+
+const isMarkerLine = line => {
+    const m = /^\s*include\s*[=:]\s*(.*)$/.exec(line);
+    return !!m && m[1].trim() === GROUP_FILE_MARKER;
+};
+
+/** True if the text is a group export file (it has the marker include line). */
+function isGroupFile(text) {
+    return String(text).split(/\r\n|\r|\n/).some(isMarkerLine);
+}
+
+/**
+ * A group export file (.cmgroup) with the given rows: the header as # lines, the
+ * marker include line, then the entries sorted by key with their comments as # lines
+ * above them. Keys and values are escaped like Apache Commons Configuration writes
+ * them (non-ASCII as \uXXXX); comments are written as they are. Byte for byte the
+ * same as the Swing tab's export (GroupExport.write).
  */
 function rowsToPropertiesFile(rows, header) {
     const hex = c => '\\u' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0');
@@ -163,6 +185,7 @@ function rowsToPropertiesFile(rows, header) {
         .slice().sort((a, b) => a.key.toLowerCase().localeCompare(b.key.toLowerCase()));
     const lines = [];
     if (header) lines.push(comment(header), '');
+    lines.push(`include = ${GROUP_FILE_MARKER}`, '');
     for (const r of sorted) {
         if (r.comment && r.comment.trim() !== '') lines.push(comment(r.comment));
         lines.push(`${esc(r.key, true)} = ${esc(r.value ?? '', false)}`);
@@ -173,7 +196,7 @@ function rowsToPropertiesFile(rows, header) {
 /** Header comment for an exported group, the same wording as the Swing tab. */
 function exportHeader(group, all) {
     const what = all ? 'All configuration map entries' : group === null ? 'Ungrouped configuration map entries' : `Configuration map group: ${group}`;
-    return `${what}\nExported by the Configuration Map Groups plugin.\nNote: the built-in Import Map replaces the WHOLE configuration map with this file.`;
+    return `${what}\nExported by the Configuration Map Groups plugin.\nImport this file with Import into Group in the Config Map Groups tab. The built-in Import Map refuses it.`;
 }
 
 /**
@@ -218,6 +241,7 @@ function parsePropertiesFile(text) {
         let line = physical[i];
         if (line.trim() === '') { pending.push(null); continue; }
         if (isComment(line)) { pending.push(stripComment(line)); continue; }
+        if (isMarkerLine(line)) { pending.push(null); continue; }
         line = line.replace(/^\s+/, '');
         while (endsWithContinuation(line) && i + 1 < physical.length) {
             line = line.slice(0, -1) + physical[++i].replace(/^\s+/, '');
@@ -464,7 +488,7 @@ export function register(platform) {
         }
 
         // Exports what the tab shows (unsaved edits included) for one group, the
-        // ungrouped entries or all entries, as a .properties file.
+        // ungrouped entries or all entries, as a group file (.cmgroup).
         async function exportGroup(id) {
             const { rows: current } = stateRef.current;
             const all = id === ALL;
@@ -472,7 +496,7 @@ export function register(platform) {
             const selected = current.filter(r => r.key.trim() !== '' && (all || (group === null ? !r.group : r.group === group)));
             const label = all ? 'All entries' : group === null ? UNGROUPED : group;
             if (!selected.length) { toast(`"${label}" has no entries to export.`, 'warn'); return; }
-            const name = (all ? 'configuration-map' : 'configmap-' + (group === null ? 'ungrouped' : group.replace(/[^A-Za-z0-9._-]+/g, '_'))) + '.properties';
+            const name = (all ? 'configuration-map' : 'configmap-' + (group === null ? 'ungrouped' : group.replace(/[^A-Za-z0-9._-]+/g, '_'))) + '.' + GROUP_FILE_EXTENSION;
             const text = rowsToPropertiesFile(selected, exportHeader(group, all));
             try {
                 if (saveFile) await saveFile(name, 'text/plain', text);
@@ -492,7 +516,7 @@ export function register(platform) {
             if (!mayEdit()) return;
             if (!pickFile) { toast('This version of the web administrator cannot open files.', 'error'); return; }
             let file;
-            try { file = await pickFile('.properties,text/plain'); } catch (e) { toast(`Could not read the file: ${e.message || e}`, 'error'); return; }
+            try { file = await pickFile('.' + GROUP_FILE_EXTENSION + ',.properties'); } catch (e) { toast(`Could not read the file: ${e.message || e}`, 'error'); return; }
             if (!file) return;
             let parsed;
             try { parsed = parsePropertiesFile(file.content); } catch (e) { toast(`Could not read ${file.name}: ${e.message || e}`, 'error'); return; }
@@ -678,8 +702,8 @@ export function register(platform) {
                         h('input', { type: 'checkbox', checked: showValues, onChange: e => setShowValues(e.target.checked) }), 'Show values'),
                     h('button', { className: 'btn', onClick: addEntry, disabled: !canEdit }, '+ Add'),
                     h('button', { className: 'btn', onClick: removeChecked, disabled: !checked.size || !canEdit }, 'Remove'),
-                    h('button', { className: 'btn', title: 'Import a .properties file into this group', disabled: !canEdit, onClick: () => importIntoGroup(selectedGroup) }, 'Import'),
-                    h('button', { className: 'btn', title: 'Export the entries shown in this group to a .properties file', onClick: () => exportGroup(selectedGroup) }, 'Export'),
+                    h('button', { className: 'btn', title: 'Import a .cmgroup or .properties file into this group', disabled: !canEdit, onClick: () => importIntoGroup(selectedGroup) }, 'Import'),
+                    h('button', { className: 'btn', title: 'Export the entries shown in this group to a .cmgroup file', onClick: () => exportGroup(selectedGroup) }, 'Export'),
                     moveSelect),
                 table,
                 visible.length === 0 ? h('div', { className: 'hint', style: { padding: 12 } }, 'No entries here.') : null));
