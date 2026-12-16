@@ -699,7 +699,10 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
 
     private void initComponents() {
         setBackground(Color.WHITE);
-        setLayout(new MigLayout("insets 12, fill"));
+        JPanel content = new JPanel(new MigLayout("insets 12, fill"));
+        content.setBackground(Color.WHITE);
+        setLayout(new VisibleAreaLayout(content));
+        add(content);
 
         // Groups
         groupListModel = new DefaultListModel<GroupItem>();
@@ -735,7 +738,10 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
         JPanel groupPanel = new JPanel(new MigLayout("fill, insets 0", "[grow]", "[grow][][]"));
         groupPanel.setBackground(Color.WHITE);
         groupPanel.setBorder(titledBorder("Groups"));
-        groupPanel.add(new JScrollPane(groupList), "grow, wrap");
+        // Small preferred heights: the Administrator lays out its content at the preferred
+        // size, so a tall table would push the buttons below the bottom of smaller screens.
+        // "grow" still fills all the room the window has.
+        groupPanel.add(new JScrollPane(groupList), "grow, h 60:120:, wrap");
         groupPanel.add(newGroupButton, "split 3, sgx gb, growx");
         groupPanel.add(renameGroupButton, "sgx gb, growx");
         groupPanel.add(deleteGroupButton, "sgx gb, growx, wrap");
@@ -809,7 +815,7 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
         entryPanel.add(new JLabel("Filter:"));
         entryPanel.add(filterField, "growx");
         entryPanel.add(showValuesCheckbox, "wrap");
-        entryPanel.add(new JScrollPane(table), "span 2, grow");
+        entryPanel.add(new JScrollPane(table), "span 2, grow, h 60:120:");
         entryPanel.add(addButton, "flowy, split 3, growx, aligny top");
         entryPanel.add(removeButton, "growx");
         entryPanel.add(moveButton, "growx");
@@ -820,7 +826,7 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
         splitPane.setDividerLocation(280);
         splitPane.setResizeWeight(0);
 
-        add(splitPane, "grow, height 100px:100%:100%");
+        content.add(splitPane, "grow, height 100px:100%:100%");
 
         rebuildGroupList(GroupItem.ALL);
     }
@@ -1045,5 +1051,79 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
                 return false;
             }
         }
+    }
+
+    /**
+     * The Administrator's Settings tabs all get the height of the tallest tab's minimum size, which
+     * can be more than the window shows (no scroll bar appears). This lays the tab out in the part
+     * that is actually visible, so the buttons at the bottom stay on screen on smaller displays.
+     */
+    private static final class VisibleAreaLayout implements java.awt.LayoutManager {
+        private final java.awt.Component content;
+
+        VisibleAreaLayout(java.awt.Component content) {
+            this.content = content;
+        }
+
+        @Override
+        public void layoutContainer(java.awt.Container parent) {
+            int height = parent.getHeight();
+            if (parent instanceof javax.swing.JComponent) {
+                java.awt.Rectangle visible = ((javax.swing.JComponent) parent).getVisibleRect();
+                if (visible.height > 0) {
+                    height = Math.min(height, visible.y + visible.height);
+                }
+            }
+            height = Math.max(height, content.getMinimumSize().height);
+            content.setBounds(0, 0, parent.getWidth(), height);
+        }
+
+        @Override
+        public java.awt.Dimension preferredLayoutSize(java.awt.Container parent) {
+            return content.getPreferredSize();
+        }
+
+        @Override
+        public java.awt.Dimension minimumLayoutSize(java.awt.Container parent) {
+            return content.getMinimumSize();
+        }
+
+        @Override
+        public void addLayoutComponent(String name, java.awt.Component comp) {}
+
+        @Override
+        public void removeLayoutComponent(java.awt.Component comp) {}
+    }
+
+    private java.awt.Component watchedViewport;
+    private final java.awt.event.ComponentListener viewportListener = new java.awt.event.ComponentAdapter() {
+        @Override
+        public void componentResized(java.awt.event.ComponentEvent e) {
+            revalidate();
+            repaint();
+        }
+    };
+
+    @Override
+    public void addNotify() {
+        super.addNotify();
+        // The visible part changes when the window is resized, even if this tab's size doesn't.
+        java.awt.Component viewport = SwingUtilities.getAncestorOfClass(javax.swing.JViewport.class, this);
+        if (viewport != null && viewport != watchedViewport) {
+            if (watchedViewport != null) {
+                watchedViewport.removeComponentListener(viewportListener);
+            }
+            viewport.addComponentListener(viewportListener);
+            watchedViewport = viewport;
+        }
+    }
+
+    @Override
+    public void removeNotify() {
+        if (watchedViewport != null) {
+            watchedViewport.removeComponentListener(viewportListener);
+            watchedViewport = null;
+        }
+        super.removeNotify();
     }
 }
