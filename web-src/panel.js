@@ -1,0 +1,431 @@
+// SPDX-License-Identifier: MPL-2.0
+// Config Map Groups tab for the OIE web administrator (Web Support plugin).
+// Plain JavaScript (no build step): React comes from platform.React and the
+// elements are made with React.createElement.
+//
+// It shows the same data as the Swing tab: the configuration map, plus the
+// group layout stored as the "Configuration Map Groups" plugin properties.
+import {
+    PLUGIN_NAME, UNGROUPED, propsToObject, layoutFromProps, layoutToProps,
+    mapToRows, rowsToMap, validateRows, fingerprint, isValidGroupName,
+    rowsToPropertiesFile, exportHeader, parsePropertiesFile, groupFromHeader
+} from './layout.js';
+
+const TAB_LABEL = 'Config Map Groups';
+const TASK_GROUP = 'settings_' + TAB_LABEL;
+const ALL = '\u0000all';
+const NONE = '\u0000ungrouped';
+const DRAG_MIME = 'application/x-configmapgroups-rows';
+
+let nextId = 1;
+const withIds = rows => rows.map(r => ({ ...r, _id: nextId++ }));
+
+export function register(platform) {
+    const React = platform.React;
+    const h = React.createElement;
+    const { useState, useEffect, useRef } = React;
+    const api = platform.api;
+    const { taskButton, toast, confirmDialog, promptDialog, saveFile, downloadFile, pickFile } = platform.ui;
+
+    // With a role-based authorization plugin (Role-Based Access Control), editing needs
+    // "Save Config Map Groups" and the engine's Edit Configuration Map. Without one, or on a
+    // web client without checkTask, everything is allowed; the server checks again on save.
+    const allowed = (group, task) => (typeof platform.checkTask === 'function' ? platform.checkTask(group, task) !== false : true);
+    const mayEdit = () => allowed(TASK_GROUP, 'doSave') && allowed('settings_Configuration Map', 'doSave');
+
+    // A dialog with a drop-down list. Resolves with the chosen value, or null when cancelled.
+    function chooseDialog(title, message, options, initial, okLabel) {
+        const ui = platform.ui;
+        return new Promise(resolve => {
+            let done = false;
+            const finish = v => { if (!done) { done = true; resolve(v); } };
+            const sel = ui.select(options, initial, { style: { width: '100%', marginTop: '8px' } });
+            ui.modal({
+                title,
+                body: ui.h('div', { style: { overflowWrap: 'anywhere' } }, ui.h('div', null, message), sel),
+                onClose: () => finish(null),
+                buttons: [
+                    { label: 'Cancel', onClick: () => finish(null) },
+                    { label: okLabel, primary: true, onClick: () => finish(sel.value) }
+                ]
+            });
+        });
+    }
+
+    function ConfigMapGroupsPanel({ setTasks, setSave, markDirty, markClean }) {
+        const [rows, setRows] = useState([]);
+        const [groups, setGroups] = useState([]);
+        const [selectedGroup, setSelectedGroup] = useState(ALL);
+        const [checked, setChecked] = useState(() => new Set());
+        const [filter, setFilter] = useState('');
+        const [showValues, setShowValues] = useState(false);
+        const [phase, setPhase] = useState('loading');
+        const [error, setError] = useState('');
+        const [busy, setBusy] = useState(false);
+        const canEdit = mayEdit();
+        const [dropTarget, setDropTarget] = useState(null);
+        const loadedRef = useRef('');
+        const selectedRef = useRef(selectedGroup);
+        selectedRef.current = selectedGroup;
+        const stateRef = useRef({ rows, groups });
+        stateRef.current = { rows, groups };
+        const mounted = useRef(true);
+        useEffect(() => () => { mounted.current = false; }, []);
+
+        const dirtyRef = useRef(false);
+        const dirty = () => { dirtyRef.current = true; markDirty(); };
+        const clean = () => { dirtyRef.current = false; markClean(); };
+
+        async function refresh() {
+            if (dirtyRef.current && !(await confirmDialog('Refresh', 'Any unsaved changes will be lost. Continue?', { okLabel: 'Discard changes' }))) return;
+            load();
+        }
+
+        async function load() {
+            setBusy(true);
+            setPhase(p => (p === 'ready' ? 'ready' : 'loading'));
+            try {
+                const [rawMap, rawProps] = await Promise.all([
+                    api.server.configurationMap(),
+                    api.extensions.properties(PLUGIN_NAME).catch(() => null)
+                ]);
+                if (!mounted.current) return;
+                let layout;
+                try {
+                    layout = layoutFromProps(propsToObject(rawProps));
+                } catch (e) {
+                    toast(`${e.message} All entries are shown as ungrouped.`, 'warn');
+                    layout = { groups: [], assignments: {} };
+                }
+                const nextRows = withIds(mapToRows(rawMap, layout.assignments));
+                loadedRef.current = fingerprint(nextRows);
+                setRows(nextRows);
+                setGroups(layout.groups);
+                setChecked(new Set());
+                setSelectedGroup(g => (g === ALL || g === NONE || layout.groups.includes(g) ? g : ALL));
+                setPhase('ready');
+                clean();
+            } catch (e) {
+                if (!mounted.current) return;
+                setError(String(e.message || e));
+                setPhase('error');
+            } finally {
+                if (mounted.current) setBusy(false);
+            }
+        }
+
+        async function save() {
+            const { rows: current, groups: currentGroups } = stateRef.current;
+            const problem = validateRows(current);
+            if (problem) { toast(problem, 'warn'); return false; }
+            setBusy(true);
+            try {
+                const serverRows = mapToRows(await api.server.configurationMap(), {});
+                if (fingerprint(serverRows) !== loadedRef.current) {
+                    const ok = await confirmDialog('Configuration map changed',
+                        'The configuration map was changed on the server since you loaded it, for example in the Configuration Map tab or by another user. Saving will replace those changes with what is shown here. Save anyway?',
+                        { okLabel: 'Save anyway', danger: true });
+                    if (!ok) return false;
+                }
+                await api.server.setConfigurationMap(rowsToMap(current));
+                await api.extensions.setProperties(PLUGIN_NAME, layoutToProps(currentGroups, current));
+                loadedRef.current = fingerprint(current);
+                clean();
+                toast('Configuration map and groups saved');
+                return true;
+            } catch (e) {
+                toast(`Save failed: ${e.message || e}`, 'error');
+                return false;
+            } finally {
+                if (mounted.current) setBusy(false);
+            }
+        }
+
+        useEffect(() => { load(); }, []);
+
+        // Re-declared when busy/phase change; save() and the group handlers read
+        // the latest rows and groups through stateRef.
+        useEffect(() => {
+            setSave(save);
+            setTasks(`${TAB_LABEL} Tasks`, [
+                taskButton('Refresh', 'refresh', () => refresh(), { group: TASK_GROUP, task: 'doRefresh', disabled: busy }),
+                taskButton('Save', 'save', () => save(), { group: TASK_GROUP, task: 'doSave', primary: true, disabled: busy || phase !== 'ready' }),
+                taskButton('New Group', 'plus', () => newGroup(), { group: TASK_GROUP, task: 'doNewGroup', disabled: phase !== 'ready' || !canEdit }),
+                taskButton('Import Into Group', 'import', () => importIntoGroup(selectedRef.current), { group: TASK_GROUP, task: 'doImportIntoGroup', disabled: phase !== 'ready' || !canEdit }),
+                taskButton('Export Group', 'export', () => exportGroup(selectedRef.current), { group: TASK_GROUP, task: 'doExportGroup', disabled: phase !== 'ready' })
+            ]);
+        }, [busy, phase, canEdit]);
+
+        // ---------------------------------------------------------------- groups
+
+        async function askName(title, initial) {
+            let name = await promptDialog(title, 'Group name', initial);
+            while (name !== null) {
+                name = name.trim();
+                const taken = stateRef.current.groups.some(g => g.toLowerCase() === name.toLowerCase() && g !== initial);
+                if (!isValidGroupName(name)) toast(`Enter a name of 1 to 100 characters, other than ${UNGROUPED}.`, 'warn');
+                else if (taken) toast(`A group named "${name}" already exists.`, 'warn');
+                else return name;
+                name = await promptDialog(title, 'Group name', name);
+            }
+            return null;
+        }
+
+        async function newGroup() {
+            if (!mayEdit()) return;
+            const name = await askName('New group', '');
+            if (!name) return;
+            setGroups(g => [...g, name]);
+            setSelectedGroup(name);
+            dirty();
+        }
+
+        async function renameGroup(old) {
+            if (!mayEdit()) return;
+            const name = await askName(`Rename group "${old}"`, old);
+            if (!name || name === old) return;
+            setGroups(g => g.map(x => (x === old ? name : x)));
+            setRows(rs => rs.map(r => (r.group === old ? { ...r, group: name } : r)));
+            setSelectedGroup(name);
+            dirty();
+        }
+
+        async function deleteGroup(name) {
+            if (!mayEdit()) return;
+            const count = stateRef.current.rows.filter(r => r.group === name).length;
+            const ok = await confirmDialog('Delete group',
+                `Delete group "${name}"?${count ? ` Its ${count} ${count === 1 ? 'entry is' : 'entries are'} kept and become ungrouped.` : ''}`,
+                { okLabel: 'Delete', danger: true });
+            if (!ok) return;
+            setGroups(g => g.filter(x => x !== name));
+            setRows(rs => rs.map(r => (r.group === name ? { ...r, group: null } : r)));
+            setSelectedGroup(NONE);
+            dirty();
+        }
+
+        // Exports what the tab shows (unsaved edits included) for one group, the
+        // ungrouped entries or all entries, as a .properties file.
+        async function exportGroup(id) {
+            const { rows: current } = stateRef.current;
+            const all = id === ALL;
+            const group = all || id === NONE ? null : id;
+            const selected = current.filter(r => r.key.trim() !== '' && (all || (group === null ? !r.group : r.group === group)));
+            const label = all ? 'All entries' : group === null ? UNGROUPED : group;
+            if (!selected.length) { toast(`"${label}" has no entries to export.`, 'warn'); return; }
+            const name = (all ? 'configuration-map' : 'configmap-' + (group === null ? 'ungrouped' : group.replace(/[^A-Za-z0-9._-]+/g, '_'))) + '.properties';
+            const text = rowsToPropertiesFile(selected, exportHeader(group, all));
+            try {
+                if (saveFile) await saveFile(name, 'text/plain', text);
+                else downloadFile(name, text, 'text/plain');
+                toast(`Exported ${selected.length} ${selected.length === 1 ? 'entry' : 'entries'} from "${label}"`);
+            } catch (e) {
+                if (e && e.name === 'AbortError') return;
+                toast(`Export failed: ${e.message || e}`, 'error');
+            }
+        }
+
+        // Merges a .properties file (an Export Group file or any configuration map
+        // export) into one group: keys that exist get the file's value and comment
+        // and move to the group, new keys are added. Other entries are left alone.
+        // Nothing is stored until Save.
+        async function importIntoGroup(id) {
+            if (!mayEdit()) return;
+            if (!pickFile) { toast('This version of the web administrator cannot open files.', 'error'); return; }
+            let file;
+            try { file = await pickFile('.properties,text/plain'); } catch (e) { toast(`Could not read the file: ${e.message || e}`, 'error'); return; }
+            if (!file) return;
+            let parsed;
+            try { parsed = parsePropertiesFile(file.content); } catch (e) { toast(`Could not read ${file.name}: ${e.message || e}`, 'error'); return; }
+            const incoming = parsed.rows.filter(r => r.key.trim() !== '');
+            if (!incoming.length) { toast(`${file.name} has no entries to import.`, 'warn'); return; }
+
+            const { rows: current, groups: currentGroups } = stateRef.current;
+            const named = groupFromHeader(parsed.header);
+            const namedExisting = named && currentGroups.find(g => g.toLowerCase() === named.toLowerCase());
+            const NEW = '\u0000new';
+            const options = [];
+            if (named && !namedExisting) options.push({ value: NEW, label: `New group: ${named}` });
+            options.push({ value: NONE, label: UNGROUPED });
+            currentGroups.forEach(g => options.push({ value: g, label: g }));
+            const initial = named ? (namedExisting || NEW) : (id !== ALL && id !== NONE && currentGroups.includes(id) ? id : NONE);
+            const keys = new Set(current.map(r => r.key));
+            const existing = incoming.filter(r => keys.has(r.key)).length;
+            const n = incoming.length;
+            const message = `Import ${n} ${n === 1 ? 'entry' : 'entries'} from ${file.name}.`
+                + (existing ? ` ${existing} of these keys already ${existing === 1 ? 'exists. Its' : 'exist. Their'} value and comment will be replaced and ${existing === 1 ? 'it' : 'they'} will be moved into the chosen group.` : '')
+                + ' Other entries are not changed. Import into:';
+            const choice = await chooseDialog('Import into group', message, options, initial, 'Import');
+            if (choice === null || choice === undefined) return;
+            const target = choice === NEW ? named : choice === NONE ? null : choice;
+
+            const byKey = new Map(incoming.map(r => [r.key, r]));
+            setRows(rs => {
+                const next = rs.map(r => {
+                    const imp = byKey.get(r.key);
+                    if (!imp) return r;
+                    byKey.delete(r.key);
+                    return { ...r, value: imp.value, comment: imp.comment, group: target };
+                });
+                for (const imp of byKey.values()) {
+                    next.push({ _id: nextId++, key: imp.key, value: imp.value, comment: imp.comment, group: target, propKey: null, prop: null });
+                }
+                return next;
+            });
+            if (choice === NEW) setGroups(g => (g.includes(named) ? g : [...g, named]));
+            setSelectedGroup(target === null ? NONE : target);
+            setChecked(new Set());
+            setFilter('');
+            dirty();
+            const added = n - existing;
+            toast(`Imported ${n} ${n === 1 ? 'entry' : 'entries'} into "${target === null ? UNGROUPED : target}" (${added} new, ${existing} updated). Click Save to store them.`);
+        }
+
+        function moveGroup(name, delta) {
+            if (!mayEdit()) return;
+            setGroups(g => {
+                const i = g.indexOf(name);
+                const j = i + delta;
+                if (i < 0 || j < 0 || j >= g.length) return g;
+                const next = [...g];
+                [next[i], next[j]] = [next[j], next[i]];
+                return next;
+            });
+            dirty();
+        }
+
+        // ---------------------------------------------------------------- entries
+
+        const updateRow = (id, patch) => { if (!mayEdit()) return; setRows(rs => rs.map(r => (r._id === id ? { ...r, ...patch } : r))); dirty(); };
+
+        function moveRows(ids, group) {
+            if (!mayEdit()) return;
+            const set = new Set(ids);
+            setRows(rs => rs.map(r => (set.has(r._id) ? { ...r, group } : r)));
+            setChecked(new Set());
+            dirty();
+        }
+
+        function addEntry() {
+            if (!mayEdit()) return;
+            const group = selectedGroup !== ALL && selectedGroup !== NONE ? selectedGroup : null;
+            setRows(rs => [...rs, { _id: nextId++, key: '', value: '', comment: '', group, propKey: null, prop: null }]);
+            setFilter('');
+            dirty();
+        }
+
+        function removeChecked() {
+            if (!mayEdit()) return;
+            if (!checked.size) { toast('Select one or more entries to remove.', 'warn'); return; }
+            setRows(rs => rs.filter(r => !checked.has(r._id)));
+            setChecked(new Set());
+            dirty();
+        }
+
+        const inGroup = (r, g) => (g === ALL ? true : g === NONE ? !r.group : r.group === g);
+        const f = filter.trim().toLowerCase();
+        const visible = rows.filter(r => inGroup(r, selectedGroup)
+            && (!f || r.key.toLowerCase().includes(f) || r.comment.toLowerCase().includes(f) || r.key === ''));
+        const count = g => rows.filter(r => inGroup(r, g)).length;
+
+        if (phase === 'loading') return h('div', { className: 'loading-block' }, h('div', { className: 'spinner' }), 'Loading…');
+        if (phase === 'error') return h('div', { className: 'panel' }, h('div', { className: 'panel-body' }, `Could not load the configuration map: ${error}`));
+
+        // ---------------------------------------------------------------- render
+
+        const groupItem = (id, label, isGroup) => h('li', {
+            key: id,
+            onClick: () => { setSelectedGroup(id); setChecked(new Set()); },
+            onDragOver: e => { if (id !== ALL && e.dataTransfer.types.includes(DRAG_MIME)) { e.preventDefault(); setDropTarget(id); } },
+            onDragLeave: () => setDropTarget(t => (t === id ? null : t)),
+            onDrop: e => {
+                e.preventDefault();
+                setDropTarget(null);
+                const ids = JSON.parse(e.dataTransfer.getData(DRAG_MIME) || '[]');
+                moveRows(ids, id === NONE ? null : id);
+            },
+            style: {
+                display: 'flex', alignItems: 'center', gap: 6, padding: '5px 8px', cursor: 'pointer', borderRadius: 4,
+                fontStyle: isGroup ? 'normal' : 'italic',
+                background: dropTarget === id ? 'var(--accent-soft, rgba(80,140,220,.25))' : selectedGroup === id ? 'var(--bg3, rgba(80,140,220,.15))' : 'transparent',
+                outline: dropTarget === id ? '1px dashed currentColor' : 'none'
+            }
+        },
+        isGroup ? h('span', { style: { color: '#d9a400' } }, '●') : null,
+        h('span', { style: { flex: 1 } }, label),
+        h('span', { className: 'hint', style: { margin: 0 } }, String(count(id))),
+        isGroup ? h('span', { style: { display: 'flex', gap: 2 }, onClick: e => e.stopPropagation() },
+            h('button', { className: 'btn', title: 'Move up', disabled: !canEdit, onClick: () => moveGroup(id, -1), style: { padding: '0 5px' } }, '▲'),
+            h('button', { className: 'btn', title: 'Move down', disabled: !canEdit, onClick: () => moveGroup(id, 1), style: { padding: '0 5px' } }, '▼'),
+            h('button', { className: 'btn', title: 'Rename', disabled: !canEdit, onClick: () => renameGroup(id), style: { padding: '0 5px' } }, '✎'),
+            h('button', { className: 'btn', title: 'Import into group', disabled: !canEdit, onClick: () => importIntoGroup(id), style: { padding: '0 5px' } }, '⇧'),
+            h('button', { className: 'btn', title: 'Export group', onClick: () => exportGroup(id), style: { padding: '0 5px' } }, '⇩'),
+            h('button', { className: 'btn btn-danger', title: 'Delete group', disabled: !canEdit, onClick: () => deleteGroup(id), style: { padding: '0 5px' } }, '✕')
+        ) : null);
+
+        const groupPanel = h('div', { className: 'panel', style: { width: 300, flex: '0 0 300px', display: 'flex', flexDirection: 'column' } },
+            h('div', { className: 'panel-header' }, 'Groups'),
+            h('div', { className: 'panel-body', style: { flex: 1, overflow: 'auto' } },
+                h('ul', { style: { listStyle: 'none', margin: 0, padding: 0 } },
+                    groupItem(ALL, 'All entries', false),
+                    groupItem(NONE, UNGROUPED, false),
+                    groups.map(g => groupItem(g, g, true))),
+                canEdit ? h('button', { className: 'btn', style: { marginTop: 10 }, onClick: newGroup }, '+ New group') : null,
+                h('div', { className: 'hint' }, 'Drag entries onto a group to move them.')));
+
+        const allVisibleChecked = visible.length > 0 && visible.every(r => checked.has(r._id));
+        const toggleAll = () => setChecked(allVisibleChecked ? new Set() : new Set(visible.map(r => r._id)));
+        const toggle = id => setChecked(c => { const n = new Set(c); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+
+        const groupSelect = (value, onChange) => h('select', { value: value || '', disabled: !canEdit, onChange: e => onChange(e.target.value || null) },
+            h('option', { value: '' }, UNGROUPED),
+            groups.map(g => h('option', { key: g, value: g }, g)));
+
+        const table = h('table', { className: 'dt', style: { width: '100%' } },
+            h('thead', null, h('tr', null,
+                h('th', { style: { width: 28 } }, h('input', { type: 'checkbox', checked: allVisibleChecked, onChange: toggleAll })),
+                h('th', null, 'Key'), h('th', null, 'Value'), h('th', null, 'Comment'), h('th', { style: { width: 180 } }, 'Group'))),
+            h('tbody', null, visible.map(r => h('tr', {
+                key: r._id,
+                draggable: canEdit,
+                onDragStart: e => {
+                    const ids = checked.has(r._id) ? [...checked] : [r._id];
+                    e.dataTransfer.setData(DRAG_MIME, JSON.stringify(ids));
+                    e.dataTransfer.effectAllowed = 'move';
+                }
+            },
+            h('td', null, h('input', { type: 'checkbox', checked: checked.has(r._id), onChange: () => toggle(r._id) })),
+            h('td', null, h('input', { type: 'text', className: 'mono', value: r.key, placeholder: 'key', readOnly: !canEdit, style: { width: '100%' }, onChange: e => updateRow(r._id, { key: e.target.value }) })),
+            h('td', null, h('input', { type: showValues ? 'text' : 'password', value: r.value, readOnly: !canEdit, style: { width: '100%' }, autoComplete: 'off', onChange: e => updateRow(r._id, { value: e.target.value }) })),
+            h('td', null, h('input', { type: 'text', value: r.comment, readOnly: !canEdit, style: { width: '100%' }, onChange: e => updateRow(r._id, { comment: e.target.value }) })),
+            h('td', null, groupSelect(r.group, g => updateRow(r._id, { group: g })))))));
+
+        const moveSelect = h('select', {
+            value: '',
+            disabled: !checked.size || !canEdit,
+            onChange: e => { if (e.target.value) moveRows([...checked], e.target.value === NONE ? null : e.target.value); }
+        },
+        h('option', { value: '' }, checked.size ? `Move ${checked.size} selected to…` : 'Move selected to…'),
+        h('option', { value: NONE }, UNGROUPED),
+        groups.map(g => h('option', { key: g, value: g }, g)));
+
+        const entryPanel = h('div', { className: 'panel', style: { flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' } },
+            h('div', { className: 'panel-header' },
+                selectedGroup === ALL ? 'All entries' : selectedGroup === NONE ? UNGROUPED : selectedGroup),
+            h('div', { className: 'panel-body', style: { flex: 1, overflow: 'auto' } },
+                h('div', { style: { display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8, flexWrap: 'wrap' } },
+                    h('input', { type: 'search', placeholder: 'Filter by key or comment', value: filter, onChange: e => setFilter(e.target.value), style: { flex: 1, minWidth: 180 } }),
+                    h('label', { style: { display: 'flex', gap: 4, alignItems: 'center' } },
+                        h('input', { type: 'checkbox', checked: showValues, onChange: e => setShowValues(e.target.checked) }), 'Show values'),
+                    h('button', { className: 'btn', onClick: addEntry, disabled: !canEdit }, '+ Add'),
+                    h('button', { className: 'btn', onClick: removeChecked, disabled: !checked.size || !canEdit }, 'Remove'),
+                    h('button', { className: 'btn', title: 'Import a .properties file into this group', disabled: !canEdit, onClick: () => importIntoGroup(selectedGroup) }, 'Import'),
+                    h('button', { className: 'btn', title: 'Export the entries shown in this group to a .properties file', onClick: () => exportGroup(selectedGroup) }, 'Export'),
+                    moveSelect),
+                table,
+                visible.length === 0 ? h('div', { className: 'hint', style: { padding: 12 } }, 'No entries here.') : null));
+
+        return h('div', { className: 'view', style: { display: 'flex', gap: 12, alignItems: 'stretch', minHeight: 400 } }, groupPanel, entryPanel);
+    }
+
+    platform.registerSettingsPanel({ id: 'configmapgroups', label: TAB_LABEL, component: ConfigMapGroupsPanel });
+}

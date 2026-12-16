@@ -1,0 +1,16 @@
+<pluginMetaData path="configmapgroups">
+	<name>Configuration Map Groups</name>
+	<author>X Connections</author>
+	<pluginVersion>0.2.6</pluginVersion>
+	<mirthVersion>4.6.0, 4.6.1, 4.7.0, 4.7.1</mirthVersion>
+	<url>https://x-connections.com</url>
+	<description>Adds a "Config Map Groups" settings tab (Swing Administrator, and the web administrator when Web Support is installed) that organizes configuration map entries into groups. Keys and runtime lookups (${key}, $cfg) are unchanged; group assignments are stored as plugin properties.</description>
+	<serverClasses>
+		<string>io.github.matthydehoog.configmapgroups.ConfigMapGroupsService</string>
+	</serverClasses>
+	<clientClasses>
+		<string>io.github.matthydehoog.configmapgroups.ConfigMapGroupsClient</string>
+	</clientClasses>
+	<library type="CLIENT" path="configmapgroups-client.jar" />
+	<library type="SERVER" path="configmapgroups-server.jar" />
+</pluginMetaData>
