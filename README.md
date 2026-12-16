@@ -58,9 +58,9 @@ The web tab works the same way as the Swing tab:
 
 ![The Config Map Groups tab in the OIE web administrator](docs/images/web-admin-tab.png)
 
-- On the left you have All entries, (Ungrouped) and your groups. Each group has buttons to move it up or down, rename it and delete it, and there is a **New group** button.
+- On the left you have All entries, (Ungrouped) and your groups, one line each. The buttons in the Groups header add a group (**+**), and move up (▲), move down (▼), rename (✎) or delete (✕) the selected group. On a narrow window the groups move above the entries.
 - To move entries to another group, drag the rows onto a group, choose a group in the Group column, or tick the rows and use **Move selected to...**.
-- Use **Refresh**, **Save**, **New Group**, **Import Into Group** and **Export Group** in the task pane. Each group also has its own import (⇧) and export (⇩) buttons, and the entries toolbar has **Import** and **Export** buttons. Refresh asks before it throws away unsaved changes.
+- Use **Refresh**, **Save**, **New Group**, **Import Into Group** and **Export Group** in the task pane. The entries toolbar also has **Import** and **Export** buttons for the selected group. Refresh asks before it throws away unsaved changes.
 
 The web part is the `webadmin/` folder inside the extension zip. Web Support serves it from the engine, so there is nothing to install in the web administrator itself. After you install or update the extension, restart OIE and reload the browser.
 
@@ -93,7 +93,7 @@ The plugin works the same in both modes, because it only uses the API. When you 
 
 ## Install
 
-1. In the Administrator, go to **Extensions** > **Install Extension** and choose `configmapgroups-0.2.8.zip`.
+1. In the Administrator, go to **Extensions** > **Install Extension** and choose `configmapgroups-0.2.9.zip`.
 2. Restart the OIE server, then log in to the Administrator again.
 
 The plugin is marked compatible with OIE 4.6.0, 4.6.1, 4.7.0 and 4.7.1 (the `mirthVersion` entry in `plugin.xml`). OIE only loads a plugin whose list contains its exact version, so add other versions there if you need them.
@@ -108,7 +108,7 @@ You need JDK 17 or newer and an installed OIE (the folder that contains `server-
 ./build.sh /opt/oie
 ```
 
-The zip is written to `build/configmapgroups-0.2.8.zip`.
+The zip is written to `build/configmapgroups-0.2.9.zip`.
 
 The web tab is plain JavaScript and needs no npm packages. Its source is in `web-src/`. The web administrator loads a plugin as one file, so `tools/build-web.mjs` combines the source into `webadmin/web/plugin.js`, and that built file is committed. After you edit `web-src/`, rebuild it with Node 18 or newer:
 
