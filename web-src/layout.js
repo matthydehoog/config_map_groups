@@ -58,6 +58,27 @@ export function layoutFromProps(props) {
     return { groups, assignments };
 }
 
+/** Like layoutFromProps(propsToObject(raw)), but stored data that can't be read gives an empty layout. */
+export function readLayoutLenient(raw) {
+    try {
+        return layoutFromProps(propsToObject(raw));
+    } catch (e) {
+        return { groups: [], assignments: {} };
+    }
+}
+
+/** Groups in order plus assignments (in any order), to tell whether the stored layout changed. */
+export function layoutFingerprint(layout) {
+    return JSON.stringify([layout.groups, Object.entries(layout.assignments).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))]);
+}
+
+/** The warning to show before saving over changes made elsewhere, or null. Same wording as the Swing tab. */
+export function changedElsewhereWarning(map, layout) {
+    if (!map && !layout) return null;
+    const what = map && layout ? 'The configuration map and its groups were' : map ? 'The configuration map was' : 'The configuration map groups were';
+    return `${what} changed on the server since you loaded them, for example in ${map ? 'the Configuration Map tab or ' : ''}this tab by another user. Saving will replace those changes with what is shown here. Save anyway?`;
+}
+
 /** Body for PUT /extensions/{name}/properties. Keeps only assignments of existing keys to existing groups. */
 export function layoutToProps(groups, rows) {
     const assignments = {};
@@ -143,6 +164,9 @@ export const GROUP_FILE_EXTENSION = 'cmgroup';
  */
 export const GROUP_FILE_MARKER = 'Configuration Map Groups export. Import it with Import into Group in the Config Map Groups tab. Import Map would replace the whole configuration map.';
 
+/** Keys that Commons Configuration treats as "load this other file" instead of an entry. */
+const INCLUDE_KEYS = ['include', 'includeoptional'];
+
 const isMarkerLine = line => {
     const m = /^\s*include\s*[=:]\s*(.*)$/.exec(line);
     return !!m && m[1].trim() === GROUP_FILE_MARKER;
@@ -172,12 +196,15 @@ export function rowsToPropertiesFile(rows, header) {
             else if (c === '\t') out += '\\t';
             else if (c === '\f') out += '\\f';
             else if (isKey && (c === ' ' || c === '=' || c === ':')) out += '\\' + c;
+            // A key starting with # or ! would be read back as a comment, and a value's
+            // leading space would be skipped as separator whitespace.
+            else if (i === 0 && (isKey ? c === '#' || c === '!' : c === ' ')) out += '\\' + c;
             else if (c < ' ' || c > '~') out += hex(c);
             else out += c;
         }
         return out;
     };
-    const comment = text => String(text).split(/\r?\n/).map(l => '# ' + l).join('\n');
+    const comment = text => String(text).split(/\r\n|\r|\n/).map(l => '# ' + l).join('\n');
     const sorted = rows.filter(r => r.key.trim() !== '')
         .slice().sort((a, b) => a.key.toLowerCase().localeCompare(b.key.toLowerCase()));
     const lines = [];
@@ -188,6 +215,124 @@ export function rowsToPropertiesFile(rows, header) {
         lines.push(`${esc(r.key, true)} = ${esc(r.value ?? '', false)}`);
     }
     return lines.join('\n') + '\n';
+}
+
+/**
+ * File name for a group export: configuration-map.cmgroup for all entries,
+ * configmap-ungrouped.cmgroup for the ungrouped ones, else configmap-<group>.cmgroup
+ * with characters other than letters, digits, . _ and - replaced by _. Same as the Swing tab.
+ */
+export function exportFileName(group, all) {
+    const base = all ? 'configuration-map' : 'configmap-' + (group === null ? 'ungrouped' : group.replace(/[^A-Za-z0-9._-]+/g, '_'));
+    return `${base}.${GROUP_FILE_EXTENSION}`;
+}
+
+/**
+ * Makes file names unique, ignoring case (Windows and macOS folders do), by adding
+ * -2, -3, ... before the extension: "a b" and "a_b" would otherwise share a file.
+ */
+export function uniqueFileNames(names) {
+    const taken = new Set();
+    return names.map(name => {
+        const dot = name.lastIndexOf('.');
+        const base = dot > 0 ? name.slice(0, dot) : name;
+        const ext = dot > 0 ? name.slice(dot) : '';
+        let candidate = name;
+        for (let n = 2; taken.has(candidate.toLowerCase()); n++) candidate = `${base}-${n}${ext}`;
+        taken.add(candidate.toLowerCase());
+        return candidate;
+    });
+}
+
+/**
+ * The export files for Export All Groups: one per group that has entries, in group
+ * order, then one for the ungrouped entries if there are any.
+ * Returns [{ name, group, count, text }].
+ */
+export function allGroupFiles(groups, rows) {
+    const keyed = rows.filter(r => r.key.trim() !== '');
+    const parts = [];
+    for (const g of groups) {
+        const selected = keyed.filter(r => r.group === g);
+        if (selected.length) parts.push({ group: g, selected });
+    }
+    const ungrouped = keyed.filter(r => !r.group || !groups.includes(r.group));
+    if (ungrouped.length) parts.push({ group: null, selected: ungrouped });
+    const names = uniqueFileNames(parts.map(p => exportFileName(p.group, false)));
+    return parts.map((p, i) => ({ name: names[i], group: p.group, count: p.selected.length, text: rowsToPropertiesFile(p.selected, exportHeader(p.group, false)) }));
+}
+
+let crcTable = null;
+function crc32(bytes) {
+    if (!crcTable) {
+        crcTable = new Uint32Array(256);
+        for (let n = 0; n < 256; n++) {
+            let c = n;
+            for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
+            crcTable[n] = c >>> 0;
+        }
+    }
+    let crc = 0xFFFFFFFF;
+    for (let i = 0; i < bytes.length; i++) crc = crcTable[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
+    return (crc ^ 0xFFFFFFFF) >>> 0;
+}
+
+/**
+ * A .zip (stored, not compressed) holding the given text files as UTF-8, for browsers
+ * that can't write into a folder. Returns a Uint8Array.
+ */
+export function zipFiles(files, date = new Date()) {
+    const enc = new TextEncoder();
+    const dosTime = (date.getHours() << 11) | (date.getMinutes() << 5) | (date.getSeconds() >> 1);
+    const dosDate = ((Math.max(date.getFullYear(), 1980) - 1980) << 9) | ((date.getMonth() + 1) << 5) | date.getDate();
+    const chunks = [];
+    const central = [];
+    let offset = 0;
+    for (const f of files) {
+        const name = enc.encode(f.name);
+        const data = enc.encode(f.text);
+        const crc = crc32(data);
+        const local = new DataView(new ArrayBuffer(30));
+        local.setUint32(0, 0x04034b50, true);
+        local.setUint16(4, 20, true);
+        local.setUint16(6, 0x0800, true);      // names are UTF-8
+        local.setUint16(8, 0, true);           // stored
+        local.setUint16(10, dosTime, true);
+        local.setUint16(12, dosDate, true);
+        local.setUint32(14, crc, true);
+        local.setUint32(18, data.length, true);
+        local.setUint32(22, data.length, true);
+        local.setUint16(26, name.length, true);
+        local.setUint16(28, 0, true);
+        const cd = new DataView(new ArrayBuffer(46));
+        cd.setUint32(0, 0x02014b50, true);
+        cd.setUint16(4, 20, true);
+        cd.setUint16(6, 20, true);
+        cd.setUint16(8, 0x0800, true);
+        cd.setUint16(10, 0, true);
+        cd.setUint16(12, dosTime, true);
+        cd.setUint16(14, dosDate, true);
+        cd.setUint32(16, crc, true);
+        cd.setUint32(20, data.length, true);
+        cd.setUint32(24, data.length, true);
+        cd.setUint16(28, name.length, true);
+        cd.setUint32(42, offset, true);
+        chunks.push(new Uint8Array(local.buffer), name, data);
+        central.push(new Uint8Array(cd.buffer), name);
+        offset += 30 + name.length + data.length;
+    }
+    const cdSize = central.reduce((n, c) => n + c.length, 0);
+    const end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, 0x06054b50, true);
+    end.setUint16(8, files.length, true);
+    end.setUint16(10, files.length, true);
+    end.setUint32(12, cdSize, true);
+    end.setUint32(16, offset, true);
+    const parts = [...chunks, ...central, new Uint8Array(end.buffer)];
+    const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    let pos = 0;
+    for (const p of parts) { out.set(p, pos); pos += p.length; }
+    return out;
 }
 
 /** Header comment for an exported group, the same wording as the Swing tab. */
@@ -203,7 +348,9 @@ export function exportHeader(group, all) {
  * above an entry become its comment (with the comment character and the spaces
  * after it removed). Comment lines at the start of the file that are followed by
  * a blank line are the header. A key that occurs twice keeps its last value.
- * Returns { header, rows: [{ key, value, comment }] } in file order.
+ * include and includeoptional lines are never followed (they could pull in other
+ * files): they are skipped and counted in skippedIncludes.
+ * Returns { header, rows: [{ key, value, comment }], skippedIncludes } in file order.
  */
 export function parsePropertiesFile(text) {
     const physical = String(text).replace(/^﻿/, '').split(/\r\n|\r|\n/);
@@ -233,6 +380,7 @@ export function parsePropertiesFile(text) {
     let header = null;
     let pending = [];        // comment lines (and '' for blank lines) since the last entry
     let seenEntry = false;
+    let skippedIncludes = 0;
     const byKey = new Map();
     for (let i = 0; i < physical.length; i++) {
         let line = physical[i];
@@ -262,16 +410,17 @@ export function parsePropertiesFile(text) {
         }
         const comment = pending.filter(l => l !== null).join('\n');
         const key = unescape(rawKey);
-        byKey.delete(key);
-        byKey.set(key, { key, value: unescape(line.slice(v)), comment });
         pending = [];
         seenEntry = true;
+        if (INCLUDE_KEYS.includes(key)) { skippedIncludes++; continue; }
+        byKey.delete(key);
+        byKey.set(key, { key, value: unescape(line.slice(v)), comment });
     }
     if (!seenEntry) {
         const head = pending.filter(l => l !== null);
         if (head.length) header = head.join('\n');
     }
-    return { header, rows: [...byKey.values()] };
+    return { header, rows: [...byKey.values()], skippedIncludes };
 }
 
 /** The group named in an exported file's header ("Configuration map group: X"), or null. */

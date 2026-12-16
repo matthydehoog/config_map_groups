@@ -19,7 +19,7 @@ Groups only change how keys are shown. Keys stay flat, so `$cfg('key')`, `config
 - Move entries by dragging them onto a group, by picking a group in the **Group** column, or with **Move...**.
 - **All entries** shows every key. **(Ungrouped)** shows keys that are not in a group yet, such as keys added in the built-in Configuration Map tab.
 - Filter by key or comment, and show or hide values. Values are edited the same way as in the built-in tab.
-- Export one group to a `.cmgroup` file and import a file into one group, without touching the rest of the map.
+- Export one group to a `.cmgroup` file, or every group to its own file at once, and import a file into one group, without touching the rest of the map.
 - Works with the [Role-Based Access Control](https://github.com/diridium-com/role-based-access-control) plugin.
 - Works with the configuration map stored in a file or in the database.
 
@@ -30,12 +30,15 @@ Select a group on the left to see only its entries. With **Show values** off, va
 ![The Database group selected with values hidden](docs/images/swing-group-values-hidden.png)
 
 - Use **New**, **Rename**, **Delete**, **Up** and **Down** to manage groups. The same actions are also in the task pane.
+- **Import...**, **Export...** and **Export All...** are under the group list (see below).
 - To move entries to another group, drag them onto a group, pick a group in the **Group** column, or select entries and click **Move...**.
 - Nothing is stored until you click **Save**.
 
 ## Export and import a group
 
 **Export Group** saves the entries of the selected group as a group file (`.cmgroup`). It works for a group, for (Ungrouped) and for All entries, and contains what the tab shows, including changes you haven't saved yet. The file is UTF-8 text in `.properties` style, with a header that names the group.
+
+**Export All Groups** saves every group that has entries to its own `.cmgroup` file, plus `configmap-ungrouped.cmgroup` for the ungrouped entries. In the Swing Administrator you pick a folder; it asks before it overwrites files that are already there. In the web administrator, Chrome and Edge let you pick a folder too; other browsers download one `configmap-groups.zip` with the files inside. Files are named `configmap-<group>.cmgroup`; when two group names give the same file name, the second gets `-2`. Each file names its group, so importing it puts the entries back in that group.
 
 **Import into Group** reads a `.cmgroup` file, or any `.properties` file such as one from the built-in Export Map, and merges it into one group. If the file was made by Export Group, its group is preselected, and it is created when it doesn't exist yet.
 
@@ -44,6 +47,7 @@ Select a group on the left to see only its entries. With **Show values** off, va
 - Keys that are new are added to the group.
 - Keys that already exist get the value and comment from the file and move into the group.
 - Entries that aren't in the file are left alone.
+- `include` lines are never followed: the dialog says how many it ignored. (The built-in Import Map does follow them, so a crafted `.properties` file could pull a file from your computer into the map.)
 - Nothing is stored until you click **Save**.
 
 A group file only holds part of the map, and the built-in **Import Map** replaces the whole map. To prevent that by accident, a group file contains an `include = Configuration Map Groups export. ...` line that the built-in Import Map can't resolve, so it refuses the file:
@@ -60,7 +64,7 @@ The web tab works the same way as the Swing tab:
 
 - On the left you have All entries, (Ungrouped) and your groups, one line each. The buttons in the Groups header add a group (**+**), and move up (▲), move down (▼), rename (✎) or delete (✕) the selected group. On a narrow window the groups move above the entries.
 - To move entries to another group, drag the rows onto a group, choose a group in the Group column, or tick the rows and use **Move selected to...**.
-- Use **Refresh**, **Save**, **New Group**, **Import Into Group** and **Export Group** in the task pane. The entries toolbar also has **Import** and **Export** buttons for the selected group. Refresh asks before it throws away unsaved changes.
+- Use **Refresh**, **Save**, **New Group**, **Import Into Group**, **Export Group** and **Export All Groups** in the task pane. The Groups header has an export-all button (⤓), and the entries toolbar has **Import** and **Export** buttons for the selected group. Refresh asks before it throws away unsaved changes.
 
 The web part is the `webadmin/` folder inside the extension zip. Web Support serves it from the engine, so there is nothing to install in the web administrator itself. After you install or update the extension, restart OIE and reload the browser.
 
@@ -70,16 +74,16 @@ With the [Role-Based Access Control](https://github.com/diridium-com/role-based-
 
 ![The Configuration Map Groups section in the role editor](docs/images/rbac-role-editor.png)
 
-- **View Config Map Groups**: shows the Config Map Groups tab, its Refresh task and Export Group.
-- **Save Config Map Groups**: New, Rename and Delete Group, moving and importing entries, editing, and Save.
+- **View Config Map Groups**: shows the Config Map Groups tab, its Refresh task, Export Group and Export All Groups.
+- **Save Config Map Groups**: New, Rename, Delete and reorder groups, move entries between groups, Import into Group, and Save.
 
-The tab reads and writes the configuration map itself, so a role also needs the engine's **View Configuration Map** to see entries and **Edit Configuration Map** to change them. Without Save Config Map Groups or Edit Configuration Map, the tab is read-only in both the Swing and the web administrator. The server enforces the same permissions. The permissions are registered when the engine starts, so restart it after installing or updating this plugin.
+The tab also reads the configuration map itself, so a role needs the engine's **View Configuration Map** to see entries. Adding, editing, removing or importing entries also needs **Edit Configuration Map**. A role with Save Config Map Groups but without Edit Configuration Map can still organise groups: a save that only changes groups doesn't send the map. Without Save Config Map Groups, the tab is read-only in both the Swing and the web administrator. The server enforces the same permissions. The permissions are registered when the engine starts, so restart it after installing or updating this plugin.
 
 ## How it stores data
 
-- The configuration map is saved through the normal API (`PUT /api/server/configurationMap`), the same way the built-in tab saves it.
+- The configuration map is saved through the normal API (`PUT /api/server/configurationMap`), the same way the built-in tab saves it, but only when you changed entries. A save that only changes groups leaves the map alone.
 - The group layout is saved as this plugin's properties (`PUT /api/extensions/Configuration Map Groups/properties`), as two JSON values: the list of groups and a key-to-group map. Assignments for keys that no longer exist are dropped when you save.
-- Before it saves, the tab checks whether the map changed on the server since you loaded it, for example in the built-in tab or by another user. If it did, the tab asks before it overwrites those changes.
+- Before it saves, the tab checks whether the map (when you changed entries) or the groups changed on the server since you loaded them, for example in the built-in tab or by another user. If they did, the tab asks before it overwrites those changes.
 
 ### Configuration map in the database
 
@@ -93,7 +97,7 @@ The plugin works the same in both modes, because it only uses the API. When you 
 
 ## Install
 
-1. In the Administrator, go to **Extensions** > **Install Extension** and choose `configmapgroups-0.2.9.zip`.
+1. In the Administrator, go to **Extensions** > **Install Extension** and choose `configmapgroups-0.2.10.zip`.
 2. Restart the OIE server, then log in to the Administrator again.
 
 The plugin is marked compatible with OIE 4.6.0, 4.6.1, 4.7.0 and 4.7.1 (the `mirthVersion` entry in `plugin.xml`). OIE only loads a plugin whose list contains its exact version, so add other versions there if you need them.
@@ -108,7 +112,7 @@ You need JDK 17 or newer and an installed OIE (the folder that contains `server-
 ./build.sh /opt/oie
 ```
 
-The zip is written to `build/configmapgroups-0.2.9.zip`.
+The zip is written to `build/configmapgroups-0.2.10.zip`.
 
 The web tab is plain JavaScript and needs no npm packages. Its source is in `web-src/`. The web administrator loads a plugin as one file, so `tools/build-web.mjs` combines the source into `webadmin/web/plugin.js`, and that built file is committed. After you edit `web-src/`, rebuild it with Node 18 or newer:
 
@@ -126,7 +130,7 @@ node test/web/layout.test.mjs       # web tab helpers and a render check
 ## Known limits
 
 - The built-in Configuration Map tab can't be replaced or hidden by a plugin, so both tabs exist side by side. The built-in Import Map and Export Map buttons still work on the whole map and don't know about groups.
-- Saving replaces the whole map, the same as in the built-in tab. The check for changes made elsewhere lowers the risk, but it doesn't lock the map.
+- Saving entry changes replaces the whole map, the same as in the built-in tab. The check for changes made elsewhere lowers the risk, but it doesn't lock the map.
 - Groups are one level deep. There are no nested groups.
 
 ## License
