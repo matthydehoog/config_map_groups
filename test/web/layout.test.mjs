@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import {
     rowsToPropertiesFile, exportHeader, propsToObject, layoutFromProps, layoutToProps, mapToRows, rowsToMap, validateRows, fingerprint, isValidGroupName,
-    parsePropertiesFile, groupFromHeader
+    parsePropertiesFile, groupFromHeader, GROUP_FILE_MARKER, isGroupFile
 } from '../../web-src/layout.js';
 
 const CP = 'com.mirth.connect.util.ConfigurationProperty';
@@ -73,7 +73,9 @@ const file = rowsToPropertiesFile([
 assert.equal(file, [
     '# Configuration map group: Database',
     '# Exported by the Configuration Map Groups plugin.',
-    '# Note: the built-in Import Map replaces the WHOLE configuration map with this file.',
+    '# Import this file with Import into Group in the Config Map Groups tab. The built-in Import Map refuses it.',
+    '',
+    `include = ${GROUP_FILE_MARKER}`,
     '',
     '# Main DB',
     'db_host = sql01',
@@ -154,6 +156,9 @@ assert.ok(texts(registered.component(ctx)).includes('Loading…'));
     const file = rowsToPropertiesFile(rowsIn, exportHeader('Data base', false));
     const parsed = parsePropertiesFile(file);
     assert.equal(groupFromHeader(parsed.header), 'Data base', 'header names the group');
+    assert.ok(isGroupFile(file), 'export is a group file');
+    assert.ok(!parsed.rows.some(r => r.key === 'include'), 'marker line is not an entry');
+    assert.ok(!isGroupFile('include = other.properties\na=1'), 'other includes are not group files');
     const sortedIn = rowsIn.slice().sort((a, b) => a.key.toLowerCase().localeCompare(b.key.toLowerCase()));
     // Leading spaces of a value are separator whitespace in .properties (same as the built-in export).
     assert.deepEqual(parsed.rows, sortedIn.map(r => ({ ...r, value: r.value.replace(/^\s+/, '') })), 'export -> import round trip');

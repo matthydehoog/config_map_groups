@@ -49,6 +49,44 @@ public class GroupLayoutTest {
         check(GroupExport.groupFromHeader(GroupExport.headerComment(null, true)) == null, "whole-map export names no group");
         check(GroupExport.groupFromHeader(null) == null, "no header names no group");
 
+        // Group export files: round trip through our reader, and the built-in Import Map refuses them.
+        java.util.List<String[]> entries = java.util.List.of(
+                new String[] { "db host", "jdbc:x=1;y:2", "line one\nline two" },
+                new String[] { "n\u00e4me", "Gr\u00fc\u00dfe\ttab\\back\nnew", "" },
+                new String[] { "k=v:w", "#not comment", "\u00fcnicode comment" });
+        String text = GroupExport.write(entries, GroupExport.headerComment("Data base", false));
+        check(GroupExport.isGroupFile(text), "export is a group file");
+        GroupExport.Parsed parsed = GroupExport.read(text);
+        check("Data base".equals(GroupExport.groupFromHeader(parsed.header)), "header names the group: " + parsed.header);
+        check(parsed.rows.size() == 3, "three entries read back: " + parsed.rows.size());
+        for (String[] entry : entries) {
+            boolean found = false;
+            for (String[] row : parsed.rows) {
+                found |= java.util.Arrays.equals(entry, row);
+            }
+            check(found, "entry survives a round trip: " + java.util.Arrays.toString(entry));
+        }
+        try {
+            java.io.File file = java.io.File.createTempFile("group", ".cmgroup");
+            file.deleteOnExit();
+            java.nio.file.Files.writeString(file.toPath(), text, java.nio.charset.StandardCharsets.UTF_8);
+            com.mirth.connect.client.core.PropertiesConfigurationUtil.create(file);
+            check(false, "the built-in Import Map should refuse a group file");
+        } catch (org.apache.commons.configuration2.ex.ConfigurationException expected) {
+            check(expected.getMessage().contains(GroupExport.MARKER), "the refusal explains why: " + expected.getMessage());
+        } catch (java.io.IOException e) {
+            throw new RuntimeException(e);
+        }
+        check(!GroupExport.isGroupFile("include = other.properties\na = 1"), "other includes are not group files");
+        if (args.length > 0) {
+            // Write the export for a byte-for-byte comparison with the web tab's export.
+            try {
+                java.nio.file.Files.writeString(java.nio.file.Path.of(args[0]), text, java.nio.charset.StandardCharsets.UTF_8);
+            } catch (java.io.IOException e) {
+                throw new RuntimeException(e);
+            }
+        }
+
         System.out.println("All GroupLayout checks passed.");
     }
 

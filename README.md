@@ -14,8 +14,8 @@ Both tabs read and write the same stored groups, so you can use either one.
 - Use **New**, **Rename**, **Delete**, **Up** and **Down** to manage groups. The same actions are also in the task pane.
 - To move entries to another group, drag them onto a group, pick a group in the **Group** column, or select entries and click **Move...**.
 - **All entries** shows every key. **(Ungrouped)** shows keys that are not in a group yet, such as keys added in the built-in Configuration Map tab.
-- **Export Group** saves the entries of the selected group as a `.properties` file. It works for a group, for (Ungrouped) and for All entries. The file has the same format as the built-in Export Map, with a header that names the group. It contains what the tab shows, including changes you haven't saved yet. Don't load this file with the built-in **Import Map**, because that replaces the whole configuration map with the file's contents.
-- **Import into Group** reads a `.properties` file and merges it into one group. Use it instead of the built-in Import Map to load an Export Group file. You pick the target group. If the file was made by Export Group, its group is preselected, and it is created when it doesn't exist yet. Keys that are new are added to the group. Keys that already exist get the value and comment from the file and move into the group. Entries that aren't in the file are left alone. Nothing is stored until you click **Save**. Any `.properties` file works, including one from the built-in Export Map.
+- **Export Group** saves the entries of the selected group as a group file (`.cmgroup`). It works for a group, for (Ungrouped) and for All entries. It contains what the tab shows, including changes you haven't saved yet. The file is UTF-8 text in `.properties` style, with a header that names the group and an `include = Configuration Map Groups export. ...` line. The built-in **Import Map** refuses that line, so a group file can't replace the whole configuration map by accident. (In the web administrator, Import Map asks you to select the "included file"; click Cancel.)
+- **Import into Group** reads a `.cmgroup` file, or any `.properties` file such as one from the built-in Export Map or an older version of this plugin, and merges it into one group. You pick the target group. If the file was made by Export Group, its group is preselected, and it is created when it doesn't exist yet. Keys that are new are added to the group. Keys that already exist get the value and comment from the file and move into the group. Entries that aren't in the file are left alone. Nothing is stored until you click **Save**.
 - You can filter by key or comment, and show or hide values. Values can be edited the same way as in the built-in tab.
 
 Groups only change how keys are shown. Keys stay flat, so `$cfg('key')`, `configurationMap.get('key')` and `${key}` keep working as before. Deleting a group keeps its entries; they become ungrouped.
@@ -38,7 +38,7 @@ The web half is the `webadmin/` folder inside the extension zip. Web Support ser
 
 ## Install
 
-1. In the Administrator, go to **Extensions** > **Install Extension** and choose `configmapgroups-0.2.6.zip`.
+1. In the Administrator, go to **Extensions** > **Install Extension** and choose `configmapgroups-0.2.7.zip`.
 2. Restart the OIE server, then log in to the Administrator again.
 
 The plugin is marked compatible with OIE 4.6.0, 4.6.1, 4.7.0 and 4.7.1 (the `mirthVersion` entry in `plugin.xml`). OIE only loads a plugin whose list contains its exact version, so add other versions there if you need them.
@@ -53,7 +53,7 @@ You need JDK 17 or newer and an installed OIE (the folder that contains `server-
 ./build.sh /opt/oie
 ```
 
-The zip is written to `build/configmapgroups-0.2.6.zip`.
+The zip is written to `build/configmapgroups-0.2.7.zip`.
 
 The web tab is plain JavaScript and needs no npm packages. Its source is in `web-src/`. The web administrator loads a plugin as one file, so `tools/build-web.mjs` combines the source into `webadmin/web/plugin.js`, and that built file is committed. After you edit `web-src/`, rebuild it with Node 18 or newer:
 

@@ -110,8 +110,8 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
         addTask("doRenameGroup", "Rename Group", "Rename the selected group.", "", icon("images/application_form_edit.png"));
         addTask("doDeleteGroup", "Delete Group", "Delete the selected group. Its entries are kept and become ungrouped.", "", icon("images/delete.png"));
         addTask("doMoveEntries", "Move Entries", "Move the selected entries to another group.", "", icon("images/table_edit.png"));
-        addTask("doExportGroup", "Export Group", "Export the entries of the selected group to a properties file.", "", icon("images/report_go.png"));
-        int last = addTask("doImportIntoGroup", "Import into Group", "Add or update entries from a properties file in one group. Other entries are not changed.", "", icon("images/report_disk.png"));
+        addTask("doExportGroup", "Export Group", "Export the entries of the selected group to a .cmgroup file.", "", icon("images/report_go.png"));
+        int last = addTask("doImportIntoGroup", "Import into Group", "Add or update entries from a .cmgroup or .properties file in one group. Other entries are not changed.", "", icon("images/report_disk.png"));
         setVisibleTasks(first, last, true);
         applyPermissions();
     }
@@ -443,31 +443,66 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
         }
 
         String defaultName = item.kind == GroupItem.Kind.ALL ? "configuration-map" : "configmap-" + item.name.replaceAll("[^A-Za-z0-9._-]+", "_");
-        java.io.File file = getFrame().createFileForExport(defaultName, "PROPERTIES");
+        java.io.File file = chooseExportFile(defaultName);
         if (file == null) {
             return;
         }
         try {
-            org.apache.commons.configuration2.PropertiesConfiguration properties = com.mirth.connect.client.core.PropertiesConfigurationUtil.create();
-            org.apache.commons.configuration2.PropertiesConfigurationLayout layout = properties.getLayout();
-            layout.setHeaderComment(GroupExport.headerComment(item.kind == GroupItem.Kind.GROUP ? item.name : null, item.kind == GroupItem.Kind.ALL));
-            Map<String, Row> sorted = new TreeMap<String, Row>(String.CASE_INSENSITIVE_ORDER);
+            List<String[]> entries = new ArrayList<String[]>();
             for (Row row : selected) {
-                sorted.put(row.key, row);
+                entries.add(new String[] { row.key, row.value, row.comment });
             }
-            for (Row row : sorted.values()) {
-                properties.setProperty(row.key, row.value);
-                layout.setComment(row.key, row.comment.isBlank() ? null : row.comment);
-            }
-            com.mirth.connect.client.core.PropertiesConfigurationUtil.saveTo(properties, file);
-            getFrame().alertInformation(this, "Exported " + sorted.size() + " entr" + (sorted.size() == 1 ? "y" : "ies") + " to " + file.getName() + ".");
+            String text = GroupExport.write(entries, GroupExport.headerComment(item.kind == GroupItem.Kind.GROUP ? item.name : null, item.kind == GroupItem.Kind.ALL));
+            java.nio.file.Files.writeString(file.toPath(), text, java.nio.charset.StandardCharsets.UTF_8);
+            getFrame().alertInformation(this, "Exported " + selected.size() + " entr" + (selected.size() == 1 ? "y" : "ies") + " to " + file.getName() + ".");
         } catch (Exception e) {
             getFrame().alertThrowable(getFrame(), e, "Error exporting configuration map group");
         }
     }
 
+    private static final String DIRECTORY_KEY = "currentDirectory";
+
+    private javax.swing.JFileChooser fileChooser() {
+        javax.swing.JFileChooser chooser = new javax.swing.JFileChooser();
+        java.io.File dir = new java.io.File(userPreferences.get(DIRECTORY_KEY, ""));
+        if (dir.exists()) {
+            chooser.setCurrentDirectory(dir);
+        }
+        return chooser;
+    }
+
+    /** Save dialog for a group export file (.cmgroup). */
+    private java.io.File chooseExportFile(String defaultName) {
+        javax.swing.JFileChooser chooser = fileChooser();
+        chooser.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter("Config map group files (*." + GroupExport.EXTENSION + ")", GroupExport.EXTENSION));
+        chooser.setSelectedFile(new java.io.File(defaultName + "." + GroupExport.EXTENSION));
+        if (chooser.showSaveDialog(getFrame()) != javax.swing.JFileChooser.APPROVE_OPTION) {
+            return null;
+        }
+        userPreferences.put(DIRECTORY_KEY, chooser.getCurrentDirectory().getPath());
+        java.io.File file = chooser.getSelectedFile();
+        if (!file.getName().toLowerCase(java.util.Locale.ROOT).endsWith("." + GroupExport.EXTENSION)) {
+            file = new java.io.File(file.getAbsolutePath() + "." + GroupExport.EXTENSION);
+        }
+        if (file.exists() && !getFrame().alertOption(this, "This file already exists. Would you like to overwrite it?")) {
+            return null;
+        }
+        return file;
+    }
+
+    /** Open dialog for Import into Group: group files, or any .properties file. */
+    private java.io.File chooseImportFile() {
+        javax.swing.JFileChooser chooser = fileChooser();
+        chooser.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter("Config map group and properties files (*." + GroupExport.EXTENSION + ", *.properties)", GroupExport.EXTENSION, "properties"));
+        if (chooser.showOpenDialog(getFrame()) != javax.swing.JFileChooser.APPROVE_OPTION) {
+            return null;
+        }
+        userPreferences.put(DIRECTORY_KEY, chooser.getCurrentDirectory().getPath());
+        return chooser.getSelectedFile();
+    }
+
     /**
-     * Merges a .properties file into one group: keys from the file are added, or updated and moved
+     * Merges a group file (.cmgroup) or a .properties file into one group: keys from the file are added, or updated and moved
      * into the group when they already exist. Entries that aren't in the file are not changed.
      * Nothing is stored until Save.
      */
@@ -476,7 +511,7 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
             return;
         }
         stopEditing();
-        java.io.File file = getFrame().browseForFile("PROPERTIES");
+        java.io.File file = chooseImportFile();
         if (file == null) {
             return;
         }
@@ -484,16 +519,32 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
         Map<String, String[]> imported = new java.util.LinkedHashMap<String, String[]>();
         String headerGroup;
         try {
-            org.apache.commons.configuration2.PropertiesConfiguration properties = com.mirth.connect.client.core.PropertiesConfigurationUtil.create(file);
-            headerGroup = GroupExport.groupFromHeader(properties.getLayout().getCanonicalHeaderComment(false));
-            java.util.Iterator<String> keys = properties.getKeys();
-            while (keys.hasNext()) {
-                String key = keys.next();
-                if (key == null || key.isBlank()) {
-                    continue;
+            byte[] bytes = java.nio.file.Files.readAllBytes(file.toPath());
+            String text = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
+            if (GroupExport.isGroupFile(text)) {
+                // A group export file (.cmgroup): UTF-8, read with our own reader because
+                // Commons Configuration refuses its marker line.
+                GroupExport.Parsed parsed = GroupExport.read(text);
+                headerGroup = GroupExport.groupFromHeader(parsed.header);
+                for (String[] entry : parsed.rows) {
+                    if (!entry[0].isBlank()) {
+                        imported.put(entry[0], new String[] { entry[1], entry[2] });
+                    }
                 }
-                String comment = properties.getLayout().getCanonicalComment(key, false);
-                imported.put(key, new String[] { properties.getString(key), comment == null ? "" : comment });
+            } else {
+                // Any other .properties file, such as one from the built-in Export Map:
+                // read it the same way the built-in Import Map does.
+                org.apache.commons.configuration2.PropertiesConfiguration properties = com.mirth.connect.client.core.PropertiesConfigurationUtil.create(new java.io.ByteArrayInputStream(bytes));
+                headerGroup = GroupExport.groupFromHeader(properties.getLayout().getCanonicalHeaderComment(false));
+                java.util.Iterator<String> keys = properties.getKeys();
+                while (keys.hasNext()) {
+                    String key = keys.next();
+                    if (key == null || key.isBlank()) {
+                        continue;
+                    }
+                    String comment = properties.getLayout().getCanonicalComment(key, false);
+                    imported.put(key, new String[] { properties.getString(key), comment == null ? "" : comment });
+                }
             }
         } catch (Exception e) {
             getFrame().alertThrowable(getFrame(), e, "Error reading " + file.getName());
@@ -775,10 +826,10 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
         MirthButton downButton = new MirthButton("Down");
         downButton.addActionListener(e -> moveGroup(1));
         MirthButton importButton = new MirthButton("Import...");
-        importButton.setToolTipText("Add or update entries from a properties file in one group.");
+        importButton.setToolTipText("Add or update entries from a .cmgroup or .properties file in one group.");
         importButton.addActionListener(e -> doImportIntoGroup());
         MirthButton exportButton = new MirthButton("Export...");
-        exportButton.setToolTipText("Export the entries of the selected group to a properties file.");
+        exportButton.setToolTipText("Export the entries of the selected group to a .cmgroup file.");
         exportButton.addActionListener(e -> doExportGroup());
         editControls.add(newGroupButton);
         editControls.add(renameGroupButton);
