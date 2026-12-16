@@ -61,9 +61,9 @@ public class ConfigMapGroupsService implements ServicePlugin {
         ExtensionPermission view = new ExtensionPermission(PLUGIN_NAME, PERMISSION_VIEW,
                 "Displays the Config Map Groups tab and exports groups. Reading the entries also needs View Configuration Map.",
                 new String[] { ExtensionServletInterface.OPERATION_PLUGIN_PROPERTIES_GET },
-                tasks(TaskConstants.SETTINGS_REFRESH, "doExportGroup"));
+                tasks(TaskConstants.SETTINGS_REFRESH, "doExportGroup", "doExportAllGroups"));
         ExtensionPermission save = new ExtensionPermission(PLUGIN_NAME, PERMISSION_SAVE,
-                "Allows creating, renaming and deleting groups, moving and importing entries, and saving. Saving also needs Edit Configuration Map.",
+                "Allows creating, renaming and deleting groups, moving entries between groups, and saving. Adding, editing, removing or importing entries also needs Edit Configuration Map.",
                 new String[] { ExtensionServletInterface.OPERATION_PLUGIN_PROPERTIES_SET },
                 tasks(TaskConstants.SETTINGS_SAVE, "doNewGroup", "doRenameGroup", "doDeleteGroup", "doMoveEntries", "doImportIntoGroup"));
         return new ExtensionPermission[] { view, save };

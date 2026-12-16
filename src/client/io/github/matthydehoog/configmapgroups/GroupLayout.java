@@ -68,6 +68,20 @@ public class GroupLayout {
         return layout;
     }
 
+    /** Like {@link #fromProperties}, but stored data that can't be read gives an empty layout. */
+    public static GroupLayout readLenient(Properties properties) {
+        try {
+            return fromProperties(properties);
+        } catch (IllegalArgumentException e) {
+            return new GroupLayout();
+        }
+    }
+
+    /** True if both layouts have the same groups in the same order and the same assignments. */
+    public boolean sameAs(GroupLayout other) {
+        return other != null && groups.equals(other.groups) && assignments.equals(other.assignments);
+    }
+
     /**
      * Builds the properties to store, keeping only assignments for keys that exist in the map
      * and point to an existing group.

@@ -27,16 +27,55 @@ final class GroupExport {
                 + "Import this file with Import into Group in the Config Map Groups tab. The built-in Import Map refuses it.";
     }
 
-    /** A parsed group file: its header comment (or null) and its entries as key, value, comment. */
+    /**
+     * File name for a group export: configuration-map.cmgroup for all entries,
+     * configmap-ungrouped.cmgroup for the ungrouped ones, else configmap-&lt;group&gt;.cmgroup with
+     * characters other than letters, digits, . _ and - replaced by _. Same as the web tab.
+     */
+    static String fileName(String group, boolean all) {
+        String base = all ? "configuration-map" : "configmap-" + (group == null ? "ungrouped" : group.replaceAll("[^A-Za-z0-9._-]+", "_"));
+        return base + "." + EXTENSION;
+    }
+
+    /**
+     * Makes file names unique, ignoring case (Windows and macOS folders do), by adding -2, -3, ...
+     * before the extension: groups "a b" and "a_b" would otherwise share a file.
+     */
+    static java.util.List<String> uniqueNames(java.util.List<String> names) {
+        java.util.Set<String> taken = new java.util.HashSet<String>();
+        java.util.List<String> out = new java.util.ArrayList<String>();
+        for (String name : names) {
+            int dot = name.lastIndexOf('.');
+            String base = dot > 0 ? name.substring(0, dot) : name;
+            String ext = dot > 0 ? name.substring(dot) : "";
+            String candidate = name;
+            for (int n = 2; taken.contains(candidate.toLowerCase(java.util.Locale.ROOT)); n++) {
+                candidate = base + "-" + n + ext;
+            }
+            taken.add(candidate.toLowerCase(java.util.Locale.ROOT));
+            out.add(candidate);
+        }
+        return out;
+    }
+
+    /**
+     * A parsed file: its header comment (or null), its entries as key, value, comment, and how
+     * many include lines were skipped.
+     */
     static final class Parsed {
         final String header;
         final java.util.List<String[]> rows;
+        final int skippedIncludes;
 
-        Parsed(String header, java.util.List<String[]> rows) {
+        Parsed(String header, java.util.List<String[]> rows, int skippedIncludes) {
             this.header = header;
             this.rows = rows;
+            this.skippedIncludes = skippedIncludes;
         }
     }
+
+    /** Keys that Commons Configuration treats as "load this other file" instead of an entry. */
+    private static final java.util.Set<String> INCLUDE_KEYS = java.util.Set.of("include", "includeoptional");
 
     /** True if the text is a group export file (it has the marker include line). */
     static boolean isGroupFile(String text) {
@@ -82,7 +121,7 @@ final class GroupExport {
 
     private static String comment(String text) {
         StringBuilder out = new StringBuilder();
-        for (String line : text.split("\\r?\\n", -1)) {
+        for (String line : text.split("\\r\\n|\\r|\\n", -1)) {
             if (out.length() > 0) {
                 out.append('\n');
             }
@@ -107,6 +146,10 @@ final class GroupExport {
                 out.append("\\f");
             } else if (key && (c == ' ' || c == '=' || c == ':')) {
                 out.append('\\').append(c);
+            } else if (i == 0 && (key ? c == '#' || c == '!' : c == ' ')) {
+                // A key starting with # or ! would be read back as a comment, and a value's
+                // leading space would be skipped as separator whitespace.
+                out.append('\\').append(c);
             } else if (c < ' ' || c > '~') {
                 out.append(String.format("\\u%04X", (int) c));
             } else {
@@ -121,7 +164,8 @@ final class GroupExport {
      * =, : or whitespace separators, \\uXXXX and \\n style escapes. Comment lines right above an
      * entry are its comment; comment lines at the start followed by a blank line are the header.
      * The marker include line is skipped. A key that occurs twice keeps its last value.
-     * The same rules as the web administrator's reader.
+     * Other include and includeoptional lines are never followed (they could pull in files from
+     * this computer): they are skipped and counted. The same rules as the web administrator's reader.
      */
     static Parsed read(String text) {
         if (text.startsWith("\uFEFF")) {
@@ -131,6 +175,7 @@ final class GroupExport {
         String header = null;
         java.util.List<String> pending = new java.util.ArrayList<String>(); // null = blank line
         boolean seenEntry = false;
+        int skippedIncludes = 0;
         java.util.LinkedHashMap<String, String[]> byKey = new java.util.LinkedHashMap<String, String[]>();
         for (int i = 0; i < physical.length; i++) {
             String line = physical[i];
@@ -177,10 +222,15 @@ final class GroupExport {
                 }
             }
             String key = unescape(rawKey);
-            byKey.remove(key);
-            byKey.put(key, new String[] { key, unescape(line.substring(v)), joinComments(pending) });
+            String comment = joinComments(pending);
             pending = new java.util.ArrayList<String>();
             seenEntry = true;
+            if (INCLUDE_KEYS.contains(key)) {
+                skippedIncludes++;
+                continue;
+            }
+            byKey.remove(key);
+            byKey.put(key, new String[] { key, unescape(line.substring(v)), comment });
         }
         if (!seenEntry) {
             String head = joinComments(pending);
@@ -188,7 +238,7 @@ final class GroupExport {
                 header = head;
             }
         }
-        return new Parsed(header, new java.util.ArrayList<String[]>(byKey.values()));
+        return new Parsed(header, new java.util.ArrayList<String[]>(byKey.values()), skippedIncludes);
     }
 
     private static String joinComments(java.util.List<String> lines) {

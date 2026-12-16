@@ -3,7 +3,8 @@
 import assert from 'node:assert/strict';
 import {
     rowsToPropertiesFile, exportHeader, propsToObject, layoutFromProps, layoutToProps, mapToRows, rowsToMap, validateRows, fingerprint, isValidGroupName,
-    parsePropertiesFile, groupFromHeader, GROUP_FILE_MARKER, isGroupFile
+    parsePropertiesFile, groupFromHeader, GROUP_FILE_MARKER, isGroupFile,
+    readLayoutLenient, layoutFingerprint, changedElsewhereWarning, exportFileName, uniqueFileNames, allGroupFiles, zipFiles
 } from '../../web-src/layout.js';
 
 const CP = 'com.mirth.connect.util.ConfigurationProperty';
@@ -140,6 +141,17 @@ assert.ok(!texts(tree).includes('+ New group'), 'no New group without save permi
 const find = (node, pred, out = []) => { if (node && typeof node === 'object') { if (pred(node)) out.push(node); (node.children || []).forEach(c => find(c, pred, out)); } return out; };
 assert.ok(find(tree, n => n.type === 'tr' && n.props && n.props.draggable === true).length === 0, 'rows not draggable');
 assert.ok(find(tree, n => n.type === 'input' && n.props && n.props.className === 'mono').every(n => n.props.readOnly), 'keys read-only');
+
+// A role with "Save Config Map Groups" but without Edit Configuration Map: it can still move
+// entries between groups, but keys, values and comments are read-only.
+platform.checkTask = (group, task) => !(group === 'settings_Configuration Map' && task === 'doSave');
+stateIndex = 0;
+stateOverrides = { 0: rows.map((r, i) => ({ ...r, _id: i + 1 })), 1: layout.groups, 6: 'ready' };
+tree = registered.component(ctx);
+assert.equal(countRows(tree), 4, 'rows draggable with group permission only');
+assert.ok(find(tree, n => n.type === 'input' && n.props && n.props.className === 'mono').every(n => n.props.readOnly), 'keys read-only without Edit Configuration Map');
+assert.ok(find(tree, n => n.type === 'select' && n.props && n.props.value !== undefined && n.props.disabled === false).length > 0, 'group drop-downs enabled');
+assert.ok(find(tree, n => n.type === 'button' && n.children.includes('+ Add')).every(n => n.props.disabled), 'Add disabled');
 delete platform.checkTask;
 
 stateIndex = 0;
@@ -160,8 +172,24 @@ assert.ok(texts(registered.component(ctx)).includes('Loading…'));
     assert.ok(!parsed.rows.some(r => r.key === 'include'), 'marker line is not an entry');
     assert.ok(!isGroupFile('include = other.properties\na=1'), 'other includes are not group files');
     const sortedIn = rowsIn.slice().sort((a, b) => a.key.toLowerCase().localeCompare(b.key.toLowerCase()));
-    // Leading spaces of a value are separator whitespace in .properties (same as the built-in export).
-    assert.deepEqual(parsed.rows, sortedIn.map(r => ({ ...r, value: r.value.replace(/^\s+/, '') })), 'export -> import round trip');
+    assert.deepEqual(parsed.rows, sortedIn, 'export -> import round trip');
+    assert.equal(parsed.skippedIncludes, 0, 'the marker line is not counted as an include');
+
+    // Keys starting with # or !, leading spaces in values, and lone carriage returns in comments.
+    const tricky = [
+        { key: '!bang', value: 'b', comment: '' },
+        { key: '#secret', value: 'a', comment: '' },
+        { key: 'ok', value: 'x', comment: 'line1\rline2' },
+        { key: 'pad', value: '  leading', comment: '' }
+    ];
+    const back = parsePropertiesFile(rowsToPropertiesFile(tricky, null)).rows;
+    assert.deepEqual(back, tricky.map(r => ({ ...r, comment: r.comment.replace('\r', '\n') })), 'tricky round trip');
+
+    // Include lines in a plain .properties file are skipped, not followed.
+    const inc = parsePropertiesFile('# h\n\ninclude = C:/secret.properties\nincludeoptional=/etc/x\na = 1\n');
+    assert.deepEqual(inc.rows, [{ key: 'a', value: '1', comment: '' }]);
+    assert.equal(inc.skippedIncludes, 2);
+    assert.equal(inc.header, 'h');
 
     const p2 = parsePropertiesFile('! just one comment\nkey1:value1\n  key2   value2 \\\n    continued\nkey3\nkey1=again\n\n# trailing\n');
     assert.equal(p2.header, null);
@@ -175,6 +203,62 @@ assert.ok(texts(registered.component(ctx)).includes('Loading…'));
     assert.deepEqual(parsePropertiesFile('\uFEFF#c\r\na = b\r\n').rows, [{ key: 'a', value: 'b', comment: 'c' }]);
     assert.equal(groupFromHeader('All configuration map entries'), null);
     assert.equal(groupFromHeader(null), null);
+}
+
+// ---- layout change detection
+{
+    assert.equal(layoutFingerprint({ groups: ['A'], assignments: { x: 'A', y: 'A' } }), layoutFingerprint({ groups: ['A'], assignments: { y: 'A', x: 'A' } }), 'assignment order does not matter');
+    assert.notEqual(layoutFingerprint({ groups: ['A', 'B'], assignments: {} }), layoutFingerprint({ groups: ['B', 'A'], assignments: {} }), 'group order matters');
+    assert.deepEqual(readLayoutLenient({ property: { '@name': 'groups', $: 'broken' } }), { groups: [], assignments: {} });
+    assert.equal(layoutFingerprint(readLayoutLenient(layoutToProps(['A'], [{ key: 'x', group: 'A' }]))), layoutFingerprint({ groups: ['A'], assignments: { x: 'A' } }));
+    assert.equal(changedElsewhereWarning(false, false), null);
+    assert.match(changedElsewhereWarning(false, true), /^The configuration map groups were/);
+    assert.match(changedElsewhereWarning(true, false), /^The configuration map was .*Configuration Map tab/);
+}
+
+// ---- export all groups
+{
+    assert.equal(exportFileName('Data base', false), 'configmap-Data_base.cmgroup');
+    assert.equal(exportFileName(null, false), 'configmap-ungrouped.cmgroup');
+    assert.equal(exportFileName(null, true), 'configuration-map.cmgroup');
+    assert.deepEqual(uniqueFileNames(['a.cmgroup', 'A.cmgroup', 'a.cmgroup', 'b.cmgroup']), ['a.cmgroup', 'A-2.cmgroup', 'a-3.cmgroup', 'b.cmgroup']);
+
+    const rs = [
+        { key: 'h1', value: '1', comment: '', group: 'HL7 ports' },
+        { key: 'd1', value: '2', comment: '', group: 'Data base' },
+        { key: 'd2', value: '3', comment: '', group: 'Data_base' },
+        { key: 'u1', value: '4', comment: '', group: null },
+        { key: '', value: '', comment: '', group: 'HL7 ports' }
+    ];
+    const files = allGroupFiles(['Data base', 'Data_base', 'HL7 ports', 'Empty'], rs);
+    assert.deepEqual(files.map(f => [f.name, f.group, f.count]), [
+        ['configmap-Data_base.cmgroup', 'Data base', 1],
+        ['configmap-Data_base-2.cmgroup', 'Data_base', 1],
+        ['configmap-HL7_ports.cmgroup', 'HL7 ports', 1],
+        ['configmap-ungrouped.cmgroup', null, 1]
+    ], 'one file per non-empty group, ungrouped last, names unique');
+    for (const f of files) {
+        const p = parsePropertiesFile(f.text);
+        assert.equal(groupFromHeader(p.header), f.group, 'each file names its group');
+        assert.ok(isGroupFile(f.text));
+    }
+    assert.deepEqual(allGroupFiles([], []), []);
+
+    const { writeFileSync, mkdtempSync, readFileSync } = await import('node:fs');
+    const { execFileSync } = await import('node:child_process');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const dir = mkdtempSync(join(tmpdir(), 'cmg-zip-'));
+    writeFileSync(join(dir, 'all.zip'), zipFiles([{ name: 'ä.cmgroup', text: 'ü = 1\n' }, ...files]));
+    try {
+        execFileSync('unzip', ['-q', '-t', join(dir, 'all.zip')]);
+        execFileSync('unzip', ['-q', '-o', join(dir, 'all.zip'), '-d', join(dir, 'out')]);
+        assert.equal(readFileSync(join(dir, 'out', files[2].name), 'utf8'), files[2].text, 'zip holds the files');
+        assert.equal(readFileSync(join(dir, 'out', 'ä.cmgroup'), 'utf8'), 'ü = 1\n', 'UTF-8 names and content');
+    } catch (e) {
+        if (e.code === 'ENOENT') console.log('unzip not installed: zip contents not checked');
+        else throw e;
+    }
 }
 
 console.log('All web panel checks passed.');

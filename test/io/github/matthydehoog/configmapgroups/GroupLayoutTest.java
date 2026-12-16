@@ -78,6 +78,49 @@ public class GroupLayoutTest {
             throw new RuntimeException(e);
         }
         check(!GroupExport.isGroupFile("include = other.properties\na = 1"), "other includes are not group files");
+
+        // Keys starting with # or !, leading spaces in values, and lone carriage returns in comments.
+        java.util.List<String[]> tricky = java.util.List.of(
+                new String[] { "!bang", "b", "" },
+                new String[] { "#secret", "a", "" },
+                new String[] { "ok", "x", "line1\rline2" },
+                new String[] { "pad", "  leading", "" });
+        GroupExport.Parsed back = GroupExport.read(GroupExport.write(tricky, null));
+        check(back.rows.size() == 4, "four tricky entries read back: " + back.rows.size());
+        check(java.util.Arrays.equals(back.rows.get(0), new String[] { "!bang", "b", "" }), "! key: " + java.util.Arrays.toString(back.rows.get(0)));
+        check(java.util.Arrays.equals(back.rows.get(1), new String[] { "#secret", "a", "" }), "# key: " + java.util.Arrays.toString(back.rows.get(1)));
+        check(java.util.Arrays.equals(back.rows.get(2), new String[] { "ok", "x", "line1\nline2" }), "carriage return in comment: " + java.util.Arrays.toString(back.rows.get(2)));
+        check(java.util.Arrays.equals(back.rows.get(3), new String[] { "pad", "  leading", "" }), "leading spaces: " + java.util.Arrays.toString(back.rows.get(3)));
+        check(parsed.skippedIncludes == 0, "the marker line is not counted as an include");
+
+        // Include lines in a plain .properties file are skipped, not followed.
+        GroupExport.Parsed inc = GroupExport.read("# h\n\ninclude = C:/secret.properties\nincludeoptional=/etc/x\na = 1\n");
+        check(inc.rows.size() == 1 && java.util.Arrays.equals(inc.rows.get(0), new String[] { "a", "1", "" }), "only the entry is read");
+        check(inc.skippedIncludes == 2, "two includes skipped: " + inc.skippedIncludes);
+        check("h".equals(inc.header), "header kept: " + inc.header);
+
+        // Files that aren't valid UTF-8 are read as ISO-8859-1.
+        check("caf\u00e9".equals(ConfigMapGroupsPanel.decode("caf\u00e9".getBytes(java.nio.charset.StandardCharsets.UTF_8))), "UTF-8 decoded");
+        check("caf\u00e9".equals(ConfigMapGroupsPanel.decode("caf\u00e9".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1))), "ISO-8859-1 fallback");
+
+        // Export All Groups file names.
+        check("configmap-Data_base.cmgroup".equals(GroupExport.fileName("Data base", false)), "group file name");
+        check("configmap-ungrouped.cmgroup".equals(GroupExport.fileName(null, false)), "ungrouped file name");
+        check("configuration-map.cmgroup".equals(GroupExport.fileName(null, true)), "all entries file name");
+        check(GroupExport.uniqueNames(List.of("a.cmgroup", "A.cmgroup", "a.cmgroup", "b.cmgroup")).equals(List.of("a.cmgroup", "A-2.cmgroup", "a-3.cmgroup", "b.cmgroup")), "unique names: " + GroupExport.uniqueNames(List.of("a.cmgroup", "A.cmgroup", "a.cmgroup", "b.cmgroup")));
+
+        // Layout change detection and the warning before saving over it.
+        GroupLayout l1 = GroupLayout.fromProperties(layout.toProperties(List.of("db_host", "hl7.port")));
+        GroupLayout l2 = GroupLayout.fromProperties(layout.toProperties(List.of("hl7.port", "db_host")));
+        check(l1.sameAs(l2), "same layout regardless of key order");
+        l2.getGroups().add("New");
+        check(!l1.sameAs(l2), "a new group is a change");
+        Properties broken = new Properties();
+        broken.setProperty(GroupLayout.PROP_GROUPS, "not json");
+        check(GroupLayout.readLenient(broken).getGroups().isEmpty(), "unreadable layout reads as empty");
+        check(ConfigMapGroupsPanel.changedElsewhereWarning(false, false) == null, "no warning without changes");
+        check(ConfigMapGroupsPanel.changedElsewhereWarning(false, true).startsWith("The configuration map groups were"), "groups warning");
+        check(ConfigMapGroupsPanel.changedElsewhereWarning(true, true).startsWith("The configuration map and its groups were"), "both warning");
         if (args.length > 0) {
             // Write the export for a byte-for-byte comparison with the web tab's export.
             try {
