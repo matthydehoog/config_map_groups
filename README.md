@@ -56,6 +56,8 @@ In the web administrator, Import Map asks you to select the "included file" inst
 
 The web tab works the same way as the Swing tab:
 
+![The Config Map Groups tab in the OIE web administrator](docs/images/web-admin-tab.png)
+
 - On the left you have All entries, (Ungrouped) and your groups. Each group has buttons to move it up or down, rename it and delete it, and there is a **New group** button.
 - To move entries to another group, drag the rows onto a group, choose a group in the Group column, or tick the rows and use **Move selected to...**.
 - Use **Refresh**, **Save**, **New Group**, **Import Into Group** and **Export Group** in the task pane. Each group also has its own import (⇧) and export (⇩) buttons, and the entries toolbar has **Import** and **Export** buttons. Refresh asks before it throws away unsaved changes.
