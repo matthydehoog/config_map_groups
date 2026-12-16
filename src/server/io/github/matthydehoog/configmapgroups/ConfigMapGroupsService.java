@@ -45,14 +45,35 @@ public class ConfigMapGroupsService implements ServicePlugin {
         return new Properties();
     }
 
+    /** Task pane key of the "Config Map Groups" settings tab (settings_ + tab name). */
+    static final String TASK_GROUP = TaskConstants.SETTINGS_KEY_PREFIX + "Config Map Groups";
+
+    /**
+     * Two permissions, shown as their own "Configuration Map Groups" section in a role-based
+     * authorization plugin such as Role-Based Access Control. Their display names are what roles
+     * store, so keep them the same across versions.
+     *
+     * Task names are prefixed with this tab's task group: a bare doRefresh or doSave would claim
+     * those buttons on every settings tab that has no mapping of its own.
+     */
     @Override
     public ExtensionPermission[] getExtensionPermissions() {
-        ExtensionPermission view = new ExtensionPermission(PLUGIN_NAME, PERMISSION_VIEW, "Displays the grouped configuration map tab.", new String[] {
-                ExtensionServletInterface.OPERATION_PLUGIN_PROPERTIES_GET }, new String[] {
-                        TaskConstants.SETTINGS_REFRESH });
-        ExtensionPermission save = new ExtensionPermission(PLUGIN_NAME, PERMISSION_SAVE, "Allows changing configuration map groups.", new String[] {
-                ExtensionServletInterface.OPERATION_PLUGIN_PROPERTIES_SET }, new String[] {
-                        TaskConstants.SETTINGS_SAVE });
+        ExtensionPermission view = new ExtensionPermission(PLUGIN_NAME, PERMISSION_VIEW,
+                "Displays the Config Map Groups tab and exports groups. Reading the entries also needs View Configuration Map.",
+                new String[] { ExtensionServletInterface.OPERATION_PLUGIN_PROPERTIES_GET },
+                tasks(TaskConstants.SETTINGS_REFRESH, "doExportGroup"));
+        ExtensionPermission save = new ExtensionPermission(PLUGIN_NAME, PERMISSION_SAVE,
+                "Allows creating, renaming and deleting groups, moving and importing entries, and saving. Saving also needs Edit Configuration Map.",
+                new String[] { ExtensionServletInterface.OPERATION_PLUGIN_PROPERTIES_SET },
+                tasks(TaskConstants.SETTINGS_SAVE, "doNewGroup", "doRenameGroup", "doDeleteGroup", "doMoveEntries", "doImportIntoGroup"));
         return new ExtensionPermission[] { view, save };
+    }
+
+    private static String[] tasks(String... names) {
+        String[] keys = new String[names.length];
+        for (int i = 0; i < names.length; i++) {
+            keys[i] = TASK_GROUP + "/" + names[i];
+        }
+        return keys;
     }
 }

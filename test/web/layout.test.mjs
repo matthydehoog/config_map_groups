@@ -129,6 +129,17 @@ stateIndex = 0;
 stateOverrides = { 0: stateOverrides[0], 1: layout.groups, 2: 'Database', 6: 'ready' };
 assert.equal(countRows(registered.component(ctx)), 2, 'group filter applies');
 
+// A role without "Save Config Map Groups": no New group button, inputs read-only, rows not draggable.
+platform.checkTask = (group, task) => !(group === 'settings_Config Map Groups' && task === 'doSave');
+stateIndex = 0;
+stateOverrides = { 0: rows.map((r, i) => ({ ...r, _id: i + 1 })), 1: layout.groups, 6: 'ready' };
+tree = registered.component(ctx);
+assert.ok(!texts(tree).includes('+ New group'), 'no New group without save permission');
+const find = (node, pred, out = []) => { if (node && typeof node === 'object') { if (pred(node)) out.push(node); (node.children || []).forEach(c => find(c, pred, out)); } return out; };
+assert.ok(find(tree, n => n.type === 'tr' && n.props && n.props.draggable === true).length === 0, 'rows not draggable');
+assert.ok(find(tree, n => n.type === 'input' && n.props && n.props.className === 'mono').every(n => n.props.readOnly), 'keys read-only');
+delete platform.checkTask;
+
 stateIndex = 0;
 stateOverrides = { 6: 'loading' };
 assert.ok(texts(registered.component(ctx)).includes('Loading…'));

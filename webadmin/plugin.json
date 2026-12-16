@@ -1,7 +1,7 @@
 {
     "id": "configmapgroups",
     "name": "Configuration Map Groups",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "author": "X Connections",
     "description": "Config Map Groups tab in Settings: shows configuration map entries in groups. Same stored groups as the Swing tab.",
     "client": { "entry": "web/plugin.js" }

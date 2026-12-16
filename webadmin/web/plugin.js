@@ -287,6 +287,12 @@ export function register(platform) {
     const api = platform.api;
     const { taskButton, toast, confirmDialog, promptDialog, saveFile, downloadFile, pickFile } = platform.ui;
 
+    // With a role-based authorization plugin (Role-Based Access Control), editing needs
+    // "Save Config Map Groups" and the engine's Edit Configuration Map. Without one, or on a
+    // web client without checkTask, everything is allowed; the server checks again on save.
+    const allowed = (group, task) => (typeof platform.checkTask === 'function' ? platform.checkTask(group, task) !== false : true);
+    const mayEdit = () => allowed(TASK_GROUP, 'doSave') && allowed('settings_Configuration Map', 'doSave');
+
     // A dialog with a drop-down list. Resolves with the chosen value, or null when cancelled.
     function chooseDialog(title, message, options, initial, okLabel) {
         const ui = platform.ui;
@@ -316,6 +322,7 @@ export function register(platform) {
         const [phase, setPhase] = useState('loading');
         const [error, setError] = useState('');
         const [busy, setBusy] = useState(false);
+        const canEdit = mayEdit();
         const [dropTarget, setDropTarget] = useState(null);
         const loadedRef = useRef('');
         const selectedRef = useRef(selectedGroup);
@@ -403,11 +410,11 @@ export function register(platform) {
             setTasks(`${TAB_LABEL} Tasks`, [
                 taskButton('Refresh', 'refresh', () => refresh(), { group: TASK_GROUP, task: 'doRefresh', disabled: busy }),
                 taskButton('Save', 'save', () => save(), { group: TASK_GROUP, task: 'doSave', primary: true, disabled: busy || phase !== 'ready' }),
-                taskButton('New Group', 'plus', () => newGroup(), { disabled: phase !== 'ready' }),
-                taskButton('Import Into Group', 'import', () => importIntoGroup(selectedRef.current), { disabled: phase !== 'ready' }),
-                taskButton('Export Group', 'export', () => exportGroup(selectedRef.current), { disabled: phase !== 'ready' })
+                taskButton('New Group', 'plus', () => newGroup(), { group: TASK_GROUP, task: 'doNewGroup', disabled: phase !== 'ready' || !canEdit }),
+                taskButton('Import Into Group', 'import', () => importIntoGroup(selectedRef.current), { group: TASK_GROUP, task: 'doImportIntoGroup', disabled: phase !== 'ready' || !canEdit }),
+                taskButton('Export Group', 'export', () => exportGroup(selectedRef.current), { group: TASK_GROUP, task: 'doExportGroup', disabled: phase !== 'ready' })
             ]);
-        }, [busy, phase]);
+        }, [busy, phase, canEdit]);
 
         // ---------------------------------------------------------------- groups
 
@@ -425,6 +432,7 @@ export function register(platform) {
         }
 
         async function newGroup() {
+            if (!mayEdit()) return;
             const name = await askName('New group', '');
             if (!name) return;
             setGroups(g => [...g, name]);
@@ -433,6 +441,7 @@ export function register(platform) {
         }
 
         async function renameGroup(old) {
+            if (!mayEdit()) return;
             const name = await askName(`Rename group "${old}"`, old);
             if (!name || name === old) return;
             setGroups(g => g.map(x => (x === old ? name : x)));
@@ -442,6 +451,7 @@ export function register(platform) {
         }
 
         async function deleteGroup(name) {
+            if (!mayEdit()) return;
             const count = stateRef.current.rows.filter(r => r.group === name).length;
             const ok = await confirmDialog('Delete group',
                 `Delete group "${name}"?${count ? ` Its ${count} ${count === 1 ? 'entry is' : 'entries are'} kept and become ungrouped.` : ''}`,
@@ -479,6 +489,7 @@ export function register(platform) {
         // and move to the group, new keys are added. Other entries are left alone.
         // Nothing is stored until Save.
         async function importIntoGroup(id) {
+            if (!mayEdit()) return;
             if (!pickFile) { toast('This version of the web administrator cannot open files.', 'error'); return; }
             let file;
             try { file = await pickFile('.properties,text/plain'); } catch (e) { toast(`Could not read the file: ${e.message || e}`, 'error'); return; }
@@ -530,6 +541,7 @@ export function register(platform) {
         }
 
         function moveGroup(name, delta) {
+            if (!mayEdit()) return;
             setGroups(g => {
                 const i = g.indexOf(name);
                 const j = i + delta;
@@ -543,9 +555,10 @@ export function register(platform) {
 
         // ---------------------------------------------------------------- entries
 
-        const updateRow = (id, patch) => { setRows(rs => rs.map(r => (r._id === id ? { ...r, ...patch } : r))); dirty(); };
+        const updateRow = (id, patch) => { if (!mayEdit()) return; setRows(rs => rs.map(r => (r._id === id ? { ...r, ...patch } : r))); dirty(); };
 
         function moveRows(ids, group) {
+            if (!mayEdit()) return;
             const set = new Set(ids);
             setRows(rs => rs.map(r => (set.has(r._id) ? { ...r, group } : r)));
             setChecked(new Set());
@@ -553,6 +566,7 @@ export function register(platform) {
         }
 
         function addEntry() {
+            if (!mayEdit()) return;
             const group = selectedGroup !== ALL && selectedGroup !== NONE ? selectedGroup : null;
             setRows(rs => [...rs, { _id: nextId++, key: '', value: '', comment: '', group, propKey: null, prop: null }]);
             setFilter('');
@@ -560,6 +574,7 @@ export function register(platform) {
         }
 
         function removeChecked() {
+            if (!mayEdit()) return;
             if (!checked.size) { toast('Select one or more entries to remove.', 'warn'); return; }
             setRows(rs => rs.filter(r => !checked.has(r._id)));
             setChecked(new Set());
@@ -599,12 +614,12 @@ export function register(platform) {
         h('span', { style: { flex: 1 } }, label),
         h('span', { className: 'hint', style: { margin: 0 } }, String(count(id))),
         isGroup ? h('span', { style: { display: 'flex', gap: 2 }, onClick: e => e.stopPropagation() },
-            h('button', { className: 'btn', title: 'Move up', onClick: () => moveGroup(id, -1), style: { padding: '0 5px' } }, '▲'),
-            h('button', { className: 'btn', title: 'Move down', onClick: () => moveGroup(id, 1), style: { padding: '0 5px' } }, '▼'),
-            h('button', { className: 'btn', title: 'Rename', onClick: () => renameGroup(id), style: { padding: '0 5px' } }, '✎'),
-            h('button', { className: 'btn', title: 'Import into group', onClick: () => importIntoGroup(id), style: { padding: '0 5px' } }, '⇧'),
+            h('button', { className: 'btn', title: 'Move up', disabled: !canEdit, onClick: () => moveGroup(id, -1), style: { padding: '0 5px' } }, '▲'),
+            h('button', { className: 'btn', title: 'Move down', disabled: !canEdit, onClick: () => moveGroup(id, 1), style: { padding: '0 5px' } }, '▼'),
+            h('button', { className: 'btn', title: 'Rename', disabled: !canEdit, onClick: () => renameGroup(id), style: { padding: '0 5px' } }, '✎'),
+            h('button', { className: 'btn', title: 'Import into group', disabled: !canEdit, onClick: () => importIntoGroup(id), style: { padding: '0 5px' } }, '⇧'),
             h('button', { className: 'btn', title: 'Export group', onClick: () => exportGroup(id), style: { padding: '0 5px' } }, '⇩'),
-            h('button', { className: 'btn btn-danger', title: 'Delete group', onClick: () => deleteGroup(id), style: { padding: '0 5px' } }, '✕')
+            h('button', { className: 'btn btn-danger', title: 'Delete group', disabled: !canEdit, onClick: () => deleteGroup(id), style: { padding: '0 5px' } }, '✕')
         ) : null);
 
         const groupPanel = h('div', { className: 'panel', style: { width: 300, flex: '0 0 300px', display: 'flex', flexDirection: 'column' } },
@@ -614,14 +629,14 @@ export function register(platform) {
                     groupItem(ALL, 'All entries', false),
                     groupItem(NONE, UNGROUPED, false),
                     groups.map(g => groupItem(g, g, true))),
-                h('button', { className: 'btn', style: { marginTop: 10 }, onClick: newGroup }, '+ New group'),
+                canEdit ? h('button', { className: 'btn', style: { marginTop: 10 }, onClick: newGroup }, '+ New group') : null,
                 h('div', { className: 'hint' }, 'Drag entries onto a group to move them.')));
 
         const allVisibleChecked = visible.length > 0 && visible.every(r => checked.has(r._id));
         const toggleAll = () => setChecked(allVisibleChecked ? new Set() : new Set(visible.map(r => r._id)));
         const toggle = id => setChecked(c => { const n = new Set(c); if (n.has(id)) n.delete(id); else n.add(id); return n; });
 
-        const groupSelect = (value, onChange) => h('select', { value: value || '', onChange: e => onChange(e.target.value || null) },
+        const groupSelect = (value, onChange) => h('select', { value: value || '', disabled: !canEdit, onChange: e => onChange(e.target.value || null) },
             h('option', { value: '' }, UNGROUPED),
             groups.map(g => h('option', { key: g, value: g }, g)));
 
@@ -631,7 +646,7 @@ export function register(platform) {
                 h('th', null, 'Key'), h('th', null, 'Value'), h('th', null, 'Comment'), h('th', { style: { width: 180 } }, 'Group'))),
             h('tbody', null, visible.map(r => h('tr', {
                 key: r._id,
-                draggable: true,
+                draggable: canEdit,
                 onDragStart: e => {
                     const ids = checked.has(r._id) ? [...checked] : [r._id];
                     e.dataTransfer.setData(DRAG_MIME, JSON.stringify(ids));
@@ -639,14 +654,14 @@ export function register(platform) {
                 }
             },
             h('td', null, h('input', { type: 'checkbox', checked: checked.has(r._id), onChange: () => toggle(r._id) })),
-            h('td', null, h('input', { type: 'text', className: 'mono', value: r.key, placeholder: 'key', style: { width: '100%' }, onChange: e => updateRow(r._id, { key: e.target.value }) })),
-            h('td', null, h('input', { type: showValues ? 'text' : 'password', value: r.value, style: { width: '100%' }, autoComplete: 'off', onChange: e => updateRow(r._id, { value: e.target.value }) })),
-            h('td', null, h('input', { type: 'text', value: r.comment, style: { width: '100%' }, onChange: e => updateRow(r._id, { comment: e.target.value }) })),
+            h('td', null, h('input', { type: 'text', className: 'mono', value: r.key, placeholder: 'key', readOnly: !canEdit, style: { width: '100%' }, onChange: e => updateRow(r._id, { key: e.target.value }) })),
+            h('td', null, h('input', { type: showValues ? 'text' : 'password', value: r.value, readOnly: !canEdit, style: { width: '100%' }, autoComplete: 'off', onChange: e => updateRow(r._id, { value: e.target.value }) })),
+            h('td', null, h('input', { type: 'text', value: r.comment, readOnly: !canEdit, style: { width: '100%' }, onChange: e => updateRow(r._id, { comment: e.target.value }) })),
             h('td', null, groupSelect(r.group, g => updateRow(r._id, { group: g })))))));
 
         const moveSelect = h('select', {
             value: '',
-            disabled: !checked.size,
+            disabled: !checked.size || !canEdit,
             onChange: e => { if (e.target.value) moveRows([...checked], e.target.value === NONE ? null : e.target.value); }
         },
         h('option', { value: '' }, checked.size ? `Move ${checked.size} selected to…` : 'Move selected to…'),
@@ -661,9 +676,9 @@ export function register(platform) {
                     h('input', { type: 'search', placeholder: 'Filter by key or comment', value: filter, onChange: e => setFilter(e.target.value), style: { flex: 1, minWidth: 180 } }),
                     h('label', { style: { display: 'flex', gap: 4, alignItems: 'center' } },
                         h('input', { type: 'checkbox', checked: showValues, onChange: e => setShowValues(e.target.checked) }), 'Show values'),
-                    h('button', { className: 'btn', onClick: addEntry }, '+ Add'),
-                    h('button', { className: 'btn', onClick: removeChecked, disabled: !checked.size }, 'Remove'),
-                    h('button', { className: 'btn', title: 'Import a .properties file into this group', onClick: () => importIntoGroup(selectedGroup) }, 'Import'),
+                    h('button', { className: 'btn', onClick: addEntry, disabled: !canEdit }, '+ Add'),
+                    h('button', { className: 'btn', onClick: removeChecked, disabled: !checked.size || !canEdit }, 'Remove'),
+                    h('button', { className: 'btn', title: 'Import a .properties file into this group', disabled: !canEdit, onClick: () => importIntoGroup(selectedGroup) }, 'Import'),
                     h('button', { className: 'btn', title: 'Export the entries shown in this group to a .properties file', onClick: () => exportGroup(selectedGroup) }, 'Export'),
                     moveSelect),
                 table,

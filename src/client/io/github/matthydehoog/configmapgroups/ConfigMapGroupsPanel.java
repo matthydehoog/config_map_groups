@@ -54,6 +54,7 @@ import com.mirth.connect.client.ui.Mirth;
 import com.mirth.connect.client.ui.PlatformUI;
 import com.mirth.connect.client.ui.TextFieldCellEditor;
 import com.mirth.connect.client.ui.UIConstants;
+import com.mirth.connect.client.core.TaskConstants;
 import com.mirth.connect.client.ui.components.MirthButton;
 import com.mirth.connect.client.ui.components.MirthDialogTableCellEditor;
 import com.mirth.connect.client.ui.components.MirthPasswordTableCellRenderer;
@@ -95,6 +96,10 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
     private JComboBox<String> groupComboBox;
     private boolean updatingGroupList;
 
+    /** Controls that change entries or groups; disabled for users whose role can't save. */
+    private final List<JComponent> editControls = new ArrayList<JComponent>();
+    private boolean canEdit = true;
+
     public ConfigMapGroupsPanel(String tabName, String pluginName) {
         super(tabName);
         this.pluginName = pluginName;
@@ -108,6 +113,22 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
         addTask("doExportGroup", "Export Group", "Export the entries of the selected group to a properties file.", "", icon("images/report_go.png"));
         int last = addTask("doImportIntoGroup", "Import into Group", "Add or update entries from a properties file in one group. Other entries are not changed.", "", icon("images/report_disk.png"));
         setVisibleTasks(first, last, true);
+        applyPermissions();
+    }
+
+    /**
+     * With a role-based authorization plugin (such as Role-Based Access Control), editing needs
+     * "Save Config Map Groups" and the engine's Edit Configuration Map permission. Without one,
+     * every check allows. The server enforces the same permissions on save.
+     */
+    private void applyPermissions() {
+        com.mirth.connect.client.ui.AuthorizationController authorization = com.mirth.connect.client.ui.AuthorizationControllerFactory.getAuthorizationController();
+        canEdit = authorization.checkTask(getTaskPane().getName(), TaskConstants.SETTINGS_SAVE)
+                && authorization.checkTask(TaskConstants.SETTINGS_KEY_PREFIX + "Configuration Map", TaskConstants.SETTINGS_SAVE);
+        for (JComponent control : editControls) {
+            control.setEnabled(canEdit);
+        }
+        table.setDragEnabled(canEdit);
     }
 
     private static ImageIcon icon(String path) {
@@ -122,6 +143,7 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
         if (PlatformUI.MIRTH_FRAME.alertRefresh()) {
             return;
         }
+        applyPermissions();
         stopEditing();
         showValuesCheckbox.setSelected(userPreferences.getBoolean(SHOW_VALUES_KEY, false));
 
@@ -315,6 +337,9 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
     // ------------------------------------------------------------------ group tasks
 
     public void doNewGroup() {
+        if (!canEdit) {
+            return;
+        }
         stopEditing();
         String name = askGroupName("New group name:", "");
         if (name == null) {
@@ -326,6 +351,9 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
     }
 
     public void doRenameGroup() {
+        if (!canEdit) {
+            return;
+        }
         stopEditing();
         GroupItem item = selectedItem();
         if (item == null || item.kind != GroupItem.Kind.GROUP) {
@@ -347,6 +375,9 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
     }
 
     public void doDeleteGroup() {
+        if (!canEdit) {
+            return;
+        }
         stopEditing();
         GroupItem item = selectedItem();
         if (item == null || item.kind != GroupItem.Kind.GROUP) {
@@ -369,6 +400,9 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
     }
 
     public void doMoveEntries() {
+        if (!canEdit) {
+            return;
+        }
         stopEditing();
         List<Row> selected = selectedRows();
         if (selected.isEmpty()) {
@@ -438,6 +472,9 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
      * Nothing is stored until Save.
      */
     public void doImportIntoGroup() {
+        if (!canEdit) {
+            return;
+        }
         stopEditing();
         java.io.File file = getFrame().browseForFile("PROPERTIES");
         if (file == null) {
@@ -545,6 +582,9 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
     }
 
     private void moveGroup(int delta) {
+        if (!canEdit) {
+            return;
+        }
         GroupItem item = selectedItem();
         if (item == null || item.kind != GroupItem.Kind.GROUP) {
             return;
@@ -590,6 +630,9 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
     // ------------------------------------------------------------------ entry actions
 
     private void addEntry() {
+        if (!canEdit) {
+            return;
+        }
         stopEditing();
         GroupItem item = selectedItem();
         Row row = new Row("", "", "", item != null && item.kind == GroupItem.Kind.GROUP ? item.name : null);
@@ -606,6 +649,9 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
     }
 
     private void removeEntries() {
+        if (!canEdit) {
+            return;
+        }
         stopEditing();
         List<Row> selected = selectedRows();
         if (selected.isEmpty()) {
@@ -734,6 +780,12 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
         MirthButton exportButton = new MirthButton("Export...");
         exportButton.setToolTipText("Export the entries of the selected group to a properties file.");
         exportButton.addActionListener(e -> doExportGroup());
+        editControls.add(newGroupButton);
+        editControls.add(renameGroupButton);
+        editControls.add(deleteGroupButton);
+        editControls.add(upButton);
+        editControls.add(downButton);
+        editControls.add(importButton);
 
         JPanel groupPanel = new JPanel(new MigLayout("fill, insets 0", "[grow]", "[grow][][]"));
         groupPanel.setBackground(Color.WHITE);
@@ -808,6 +860,9 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
         removeButton.addActionListener(e -> removeEntries());
         MirthButton moveButton = new MirthButton("Move...");
         moveButton.addActionListener(e -> doMoveEntries());
+        editControls.add(addButton);
+        editControls.add(removeButton);
+        editControls.add(moveButton);
 
         JPanel entryPanel = new JPanel(new MigLayout("fill, insets 0", "[][grow][]", "[][grow]"));
         entryPanel.setBackground(Color.WHITE);
@@ -918,7 +973,7 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
 
         @Override
         public boolean isCellEditable(int rowIndex, int columnIndex) {
-            return true;
+            return canEdit;
         }
 
         @Override
@@ -1028,7 +1083,7 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
     private class GroupDropHandler extends TransferHandler {
         @Override
         public boolean canImport(TransferSupport support) {
-            if (!support.isDrop() || !support.isDataFlavorSupported(ROWS_FLAVOR)) {
+            if (!canEdit || !support.isDrop() || !support.isDataFlavorSupported(ROWS_FLAVOR)) {
                 return false;
             }
             int index = ((JList.DropLocation) support.getDropLocation()).getIndex();
