@@ -86,6 +86,8 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
     private final List<Row> visibleRows = new ArrayList<Row>();
     /** The map as last loaded from or saved to the server, to detect changes made elsewhere. */
     private Map<String, ConfigurationProperty> loadedMap = new LinkedHashMap<String, ConfigurationProperty>();
+    /** The group layout as last loaded from or saved to the server, for the same reason. */
+    private GroupLayout loadedLayout = new GroupLayout();
 
     private DefaultListModel<GroupItem> groupListModel;
     private JList<GroupItem> groupList;
@@ -96,9 +98,14 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
     private JComboBox<String> groupComboBox;
     private boolean updatingGroupList;
 
-    /** Controls that change entries or groups; disabled for users whose role can't save. */
+    /** Controls that change groups or move entries between them; need Save Config Map Groups. */
     private final List<JComponent> editControls = new ArrayList<JComponent>();
+    /** Controls that change entries themselves; also need Edit Configuration Map. */
+    private final List<JComponent> entryEditControls = new ArrayList<JComponent>();
+    /** True if the user may change groups and group assignments. */
     private boolean canEdit = true;
+    /** True if the user may also add, remove, edit and import entries. */
+    private boolean canEditEntries = true;
 
     public ConfigMapGroupsPanel(String tabName, String pluginName) {
         super(tabName);
@@ -111,22 +118,28 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
         addTask("doDeleteGroup", "Delete Group", "Delete the selected group. Its entries are kept and become ungrouped.", "", icon("images/delete.png"));
         addTask("doMoveEntries", "Move Entries", "Move the selected entries to another group.", "", icon("images/table_edit.png"));
         addTask("doExportGroup", "Export Group", "Export the entries of the selected group to a .cmgroup file.", "", icon("images/report_go.png"));
+        addTask("doExportAllGroups", "Export All Groups", "Export every group to its own .cmgroup file in a folder, plus one for the ungrouped entries.", "", icon("images/report_go.png"));
         int last = addTask("doImportIntoGroup", "Import into Group", "Add or update entries from a .cmgroup or .properties file in one group. Other entries are not changed.", "", icon("images/report_disk.png"));
         setVisibleTasks(first, last, true);
         applyPermissions();
     }
 
     /**
-     * With a role-based authorization plugin (such as Role-Based Access Control), editing needs
-     * "Save Config Map Groups" and the engine's Edit Configuration Map permission. Without one,
-     * every check allows. The server enforces the same permissions on save.
+     * With a role-based authorization plugin (such as Role-Based Access Control), changing groups
+     * needs "Save Config Map Groups"; changing the entries themselves also needs the engine's Edit
+     * Configuration Map permission. A save that only changes groups doesn't send the map, so it
+     * works without Edit Configuration Map. Without such a plugin, every check allows. The server
+     * enforces the same permissions on save.
      */
     private void applyPermissions() {
         com.mirth.connect.client.ui.AuthorizationController authorization = com.mirth.connect.client.ui.AuthorizationControllerFactory.getAuthorizationController();
-        canEdit = authorization.checkTask(getTaskPane().getName(), TaskConstants.SETTINGS_SAVE)
-                && authorization.checkTask(TaskConstants.SETTINGS_KEY_PREFIX + "Configuration Map", TaskConstants.SETTINGS_SAVE);
+        canEdit = authorization.checkTask(getTaskPane().getName(), TaskConstants.SETTINGS_SAVE);
+        canEditEntries = canEdit && authorization.checkTask(TaskConstants.SETTINGS_KEY_PREFIX + "Configuration Map", TaskConstants.SETTINGS_SAVE);
         for (JComponent control : editControls) {
             control.setEnabled(canEdit);
+        }
+        for (JComponent control : entryEditControls) {
+            control.setEnabled(canEditEntries);
         }
         table.setDragEnabled(canEdit);
     }
@@ -189,6 +202,7 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
 
     private void load(Map<String, ConfigurationProperty> map, GroupLayout layout) {
         loadedMap = copy(map);
+        loadedLayout = layout;
 
         groups.clear();
         groups.addAll(layout.getGroups());
@@ -223,29 +237,44 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
             }
         }
 
+        // Only send the map when entries changed: a save that only changes groups then needs
+        // no Edit Configuration Map permission and can't overwrite entries changed elsewhere.
+        final boolean mapChanged = !sameMap(map, loadedMap);
+        if (mapChanged && !canEditEntries) {
+            getFrame().alertWarning(this, "You can change groups, but your role can't change the configuration map entries.\nRefresh to undo the entry changes, then save again.");
+            return false;
+        }
+
         final String workingId = getFrame().startWorking("Checking for changes made elsewhere...");
 
-        SwingWorker<Boolean, Void> check = new SwingWorker<Boolean, Void>() {
+        SwingWorker<Void, Void> check = new SwingWorker<Void, Void>() {
+            private Map<String, ConfigurationProperty> current;
+            private boolean mapChangedElsewhere;
+            private boolean layoutChangedElsewhere;
+
             @Override
-            public Boolean doInBackground() throws Exception {
-                Map<String, ConfigurationProperty> current = getFrame().mirthClient.getConfigurationMap();
-                return !sameMap(current, loadedMap);
+            public Void doInBackground() throws Exception {
+                current = getFrame().mirthClient.getConfigurationMap();
+                mapChangedElsewhere = mapChanged && !sameMap(current, loadedMap);
+                layoutChangedElsewhere = !GroupLayout.readLenient(getFrame().mirthClient.getPluginProperties(pluginName)).sameAs(loadedLayout);
+                return null;
             }
 
             @Override
             public void done() {
                 getFrame().stopWorking(workingId);
-                boolean changedElsewhere;
                 try {
-                    changedElsewhere = get();
+                    get();
                 } catch (Exception e) {
                     getFrame().alertThrowable(getFrame(), e);
                     return;
                 }
-                if (changedElsewhere && !getFrame().alertOption(ConfigMapGroupsPanel.this, "The configuration map was changed on the server since you loaded it,\nfor example in the Configuration Map tab or by another user.\n\nSaving will replace those changes with what is shown here. Save anyway?")) {
+                String warning = changedElsewhereWarning(mapChangedElsewhere, layoutChangedElsewhere);
+                if (warning != null && !getFrame().alertOption(ConfigMapGroupsPanel.this, warning)) {
                     return;
                 }
-                save(map, layout);
+                // When the map isn't sent, keep the assignments of the keys the server has now.
+                save(mapChanged ? map : null, layout, mapChanged ? map.keySet() : current.keySet());
             }
         };
         check.execute();
@@ -253,28 +282,50 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
         return true;
     }
 
-    private void save(final Map<String, ConfigurationProperty> map, final GroupLayout layout) {
+    /** The warning to show before saving over changes made elsewhere, or null if there are none. */
+    static String changedElsewhereWarning(boolean map, boolean layout) {
+        if (!map && !layout) {
+            return null;
+        }
+        String what = map && layout ? "The configuration map and its groups were" : map ? "The configuration map was" : "The configuration map groups were";
+        return what + " changed on the server since you loaded them,\nfor example in " + (map ? "the Configuration Map tab or " : "") + "this tab by another user.\n\n"
+                + "Saving will replace those changes with what is shown here. Save anyway?";
+    }
+
+    /**
+     * Saves the layout, and the map first when it is given (null when only groups changed).
+     * Assignments are kept for the given keys only.
+     */
+    private void save(final Map<String, ConfigurationProperty> map, final GroupLayout layout, final java.util.Collection<String> keys) {
         final String workingId = getFrame().startWorking("Saving " + getTabName() + " settings...");
+        final Properties properties = layout.toProperties(keys);
 
         SwingWorker<Void, Void> worker = new SwingWorker<Void, Void>() {
+            private boolean mapSaved;
             private boolean saved;
 
             @Override
             public Void doInBackground() {
                 try {
-                    getFrame().mirthClient.setConfigurationMap(map);
-                    getFrame().mirthClient.setPluginProperties(pluginName, layout.toProperties(map.keySet()));
+                    if (map != null) {
+                        getFrame().mirthClient.setConfigurationMap(map);
+                        mapSaved = true;
+                    }
+                    getFrame().mirthClient.setPluginProperties(pluginName, properties);
                     saved = true;
                 } catch (ClientException e) {
-                    getFrame().alertThrowable(getFrame(), e);
+                    getFrame().alertThrowable(getFrame(), e, mapSaved ? "The configuration map was saved, but its groups were not. Click Save again to store the groups." : null);
                 }
                 return null;
             }
 
             @Override
             public void done() {
-                if (saved) {
+                if (mapSaved) {
                     loadedMap = copy(map);
+                }
+                if (saved) {
+                    loadedLayout = GroupLayout.readLenient(properties);
                     setSaveEnabled(false);
                 }
                 getFrame().stopWorking(workingId);
@@ -442,8 +493,8 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
             return;
         }
 
-        String defaultName = item.kind == GroupItem.Kind.ALL ? "configuration-map" : "configmap-" + item.name.replaceAll("[^A-Za-z0-9._-]+", "_");
-        java.io.File file = chooseExportFile(defaultName);
+        String defaultName = GroupExport.fileName(item.kind == GroupItem.Kind.GROUP ? item.name : null, item.kind == GroupItem.Kind.ALL);
+        java.io.File file = chooseExportFile(defaultName.substring(0, defaultName.length() - GroupExport.EXTENSION.length() - 1));
         if (file == null) {
             return;
         }
@@ -458,6 +509,79 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
         } catch (Exception e) {
             getFrame().alertThrowable(getFrame(), e, "Error exporting configuration map group");
         }
+    }
+
+    /**
+     * Exports every group that has entries to its own .cmgroup file in a folder the user picks,
+     * plus one file for the ungrouped entries. It exports what the tab shows, including changes
+     * that are not saved yet. Each file names its group, so Import into Group offers that group.
+     */
+    public void doExportAllGroups() {
+        stopEditing();
+        List<String> fileGroups = new ArrayList<String>();
+        List<List<String[]>> fileEntries = new ArrayList<List<String[]>>();
+        List<String> names = new ArrayList<String>();
+        List<String> parts = new ArrayList<String>(groups);
+        parts.add(null);
+        for (String group : parts) {
+            List<String[]> entries = new ArrayList<String[]>();
+            for (Row row : rows) {
+                boolean inPart = group == null ? row.group == null || !groups.contains(row.group) : group.equals(row.group);
+                if (inPart && !row.key.isBlank()) {
+                    entries.add(new String[] { row.key, row.value, row.comment });
+                }
+            }
+            if (!entries.isEmpty()) {
+                fileGroups.add(group);
+                fileEntries.add(entries);
+                names.add(GroupExport.fileName(group, false));
+            }
+        }
+        if (fileGroups.isEmpty()) {
+            getFrame().alertInformation(this, "There are no entries to export.");
+            return;
+        }
+        names = GroupExport.uniqueNames(names);
+
+        javax.swing.JFileChooser chooser = fileChooser();
+        chooser.setFileSelectionMode(javax.swing.JFileChooser.DIRECTORIES_ONLY);
+        chooser.setAcceptAllFileFilterUsed(false);
+        chooser.setDialogTitle("Export All Groups: choose a folder");
+        if (chooser.showDialog(getFrame(), "Export") != javax.swing.JFileChooser.APPROVE_OPTION) {
+            return;
+        }
+        java.io.File dir = chooser.getSelectedFile();
+        if (dir == null) {
+            return;
+        }
+        userPreferences.put(DIRECTORY_KEY, dir.getPath());
+        if (!dir.isDirectory()) {
+            getFrame().alertWarning(this, dir.getPath() + " is not a folder.");
+            return;
+        }
+
+        List<String> existing = new ArrayList<String>();
+        for (String name : names) {
+            if (new java.io.File(dir, name).exists()) {
+                existing.add(name);
+            }
+        }
+        if (!existing.isEmpty() && !getFrame().alertOption(this, existing.size() + " of the " + names.size() + " files already exist in this folder and will be overwritten:\n" + String.join("\n", existing) + "\n\nContinue?")) {
+            return;
+        }
+
+        int entryCount = 0;
+        try {
+            for (int i = 0; i < names.size(); i++) {
+                String text = GroupExport.write(fileEntries.get(i), GroupExport.headerComment(fileGroups.get(i), false));
+                java.nio.file.Files.writeString(new java.io.File(dir, names.get(i)).toPath(), text, java.nio.charset.StandardCharsets.UTF_8);
+                entryCount += fileEntries.get(i).size();
+            }
+        } catch (Exception e) {
+            getFrame().alertThrowable(getFrame(), e, "Error exporting configuration map groups");
+            return;
+        }
+        getFrame().alertInformation(this, "Exported " + names.size() + " file" + (names.size() == 1 ? "" : "s") + " (" + entryCount + " entr" + (entryCount == 1 ? "y" : "ies") + ") to " + dir.getPath() + ".");
     }
 
     private static final String DIRECTORY_KEY = "currentDirectory";
@@ -507,7 +631,7 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
      * Nothing is stored until Save.
      */
     public void doImportIntoGroup() {
-        if (!canEdit) {
+        if (!canEditEntries) {
             return;
         }
         stopEditing();
@@ -518,32 +642,17 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
 
         Map<String, String[]> imported = new java.util.LinkedHashMap<String, String[]>();
         String headerGroup;
+        int skippedIncludes;
         try {
-            byte[] bytes = java.nio.file.Files.readAllBytes(file.toPath());
-            String text = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
-            if (GroupExport.isGroupFile(text)) {
-                // A group export file (.cmgroup): UTF-8, read with our own reader because
-                // Commons Configuration refuses its marker line.
-                GroupExport.Parsed parsed = GroupExport.read(text);
-                headerGroup = GroupExport.groupFromHeader(parsed.header);
-                for (String[] entry : parsed.rows) {
-                    if (!entry[0].isBlank()) {
-                        imported.put(entry[0], new String[] { entry[1], entry[2] });
-                    }
-                }
-            } else {
-                // Any other .properties file, such as one from the built-in Export Map:
-                // read it the same way the built-in Import Map does.
-                org.apache.commons.configuration2.PropertiesConfiguration properties = com.mirth.connect.client.core.PropertiesConfigurationUtil.create(new java.io.ByteArrayInputStream(bytes));
-                headerGroup = GroupExport.groupFromHeader(properties.getLayout().getCanonicalHeaderComment(false));
-                java.util.Iterator<String> keys = properties.getKeys();
-                while (keys.hasNext()) {
-                    String key = keys.next();
-                    if (key == null || key.isBlank()) {
-                        continue;
-                    }
-                    String comment = properties.getLayout().getCanonicalComment(key, false);
-                    imported.put(key, new String[] { properties.getString(key), comment == null ? "" : comment });
+            // Group files (.cmgroup) and plain .properties files, such as one from the built-in
+            // Export Map, are both read with our own reader. It never follows include lines,
+            // which Commons Configuration would resolve to files on this computer.
+            GroupExport.Parsed parsed = GroupExport.read(decode(java.nio.file.Files.readAllBytes(file.toPath())));
+            headerGroup = GroupExport.groupFromHeader(parsed.header);
+            skippedIncludes = parsed.skippedIncludes;
+            for (String[] entry : parsed.rows) {
+                if (!entry[0].isBlank()) {
+                    imported.put(entry[0], new String[] { entry[1], entry[2] });
                 }
             }
         } catch (Exception e) {
@@ -589,6 +698,9 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
             message += "\n" + existing + (existing == 1 ? " of these keys already exists. Its" : " of these keys already exist. Their")
                     + " value and comment will be replaced\nand " + (existing == 1 ? "it" : "they") + " will be moved into the chosen group.";
         }
+        if (skippedIncludes > 0) {
+            message += "\n" + skippedIncludes + " include line" + (skippedIncludes == 1 ? " was" : "s were") + " ignored: Import into Group doesn't load other files.";
+        }
         message += "\nOther entries are not changed. Click Save afterwards to store the import.\n\nImport into:";
         Object choice = JOptionPane.showInputDialog(this, message, "Import into Group", JOptionPane.PLAIN_MESSAGE, null, options.toArray(), initial);
         if (choice == null) {
@@ -622,6 +734,21 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
         filterField.setText("");
         rebuildGroupList(target == null ? GroupItem.UNGROUPED : GroupItem.group(target));
         setSaveEnabled(true);
+    }
+
+    /**
+     * Group files are UTF-8. A .properties file from elsewhere may be ISO-8859-1 (the
+     * .properties default), so bytes that aren't valid UTF-8 are read as ISO-8859-1.
+     */
+    static String decode(byte[] bytes) {
+        try {
+            return java.nio.charset.StandardCharsets.UTF_8.newDecoder()
+                    .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                    .decode(java.nio.ByteBuffer.wrap(bytes)).toString();
+        } catch (java.nio.charset.CharacterCodingException e) {
+            return new String(bytes, java.nio.charset.StandardCharsets.ISO_8859_1);
+        }
     }
 
     private void moveRows(List<Row> selected, String group) {
@@ -681,7 +808,7 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
     // ------------------------------------------------------------------ entry actions
 
     private void addEntry() {
-        if (!canEdit) {
+        if (!canEditEntries) {
             return;
         }
         stopEditing();
@@ -700,7 +827,7 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
     }
 
     private void removeEntries() {
-        if (!canEdit) {
+        if (!canEditEntries) {
             return;
         }
         stopEditing();
@@ -831,14 +958,17 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
         JButton exportButton = new JButton("Export...");
         exportButton.setToolTipText("Export the entries of the selected group to a .cmgroup file.");
         exportButton.addActionListener(e -> doExportGroup());
+        JButton exportAllButton = new JButton("Export All...");
+        exportAllButton.setToolTipText("Export every group to its own .cmgroup file in a folder.");
+        exportAllButton.addActionListener(e -> doExportAllGroups());
         editControls.add(newGroupButton);
         editControls.add(renameGroupButton);
         editControls.add(deleteGroupButton);
         editControls.add(upButton);
         editControls.add(downButton);
-        editControls.add(importButton);
+        entryEditControls.add(importButton);
 
-        JPanel groupPanel = new JPanel(new MigLayout("fill, insets 0", "[grow]", "[grow][][]"));
+        JPanel groupPanel = new JPanel(new MigLayout("fill, insets 0", "[grow]", "[grow][][][]"));
         groupPanel.setBackground(Color.WHITE);
         groupPanel.setBorder(titledBorder("Groups"));
         // Small preferred heights: the Administrator lays out its content at the preferred
@@ -848,10 +978,11 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
         groupPanel.add(newGroupButton, "split 3, sgx gb, growx");
         groupPanel.add(renameGroupButton, "sgx gb, growx");
         groupPanel.add(deleteGroupButton, "sgx gb, growx, wrap");
-        groupPanel.add(upButton, "split 4, sgx gb2, growx");
-        groupPanel.add(downButton, "sgx gb2, growx");
-        groupPanel.add(importButton, "sgx gb2, growx");
-        groupPanel.add(exportButton, "sgx gb2, growx");
+        groupPanel.add(upButton, "split 2, sgx gb2, growx");
+        groupPanel.add(downButton, "sgx gb2, growx, wrap");
+        groupPanel.add(importButton, "split 3, sgx gb3, growx");
+        groupPanel.add(exportButton, "sgx gb3, growx");
+        groupPanel.add(exportAllButton, "sgx gb3, growx");
 
         // Entries
         tableModel = new EntryTableModel();
@@ -911,8 +1042,8 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
         removeButton.addActionListener(e -> removeEntries());
         JButton moveButton = new JButton("Move...");
         moveButton.addActionListener(e -> doMoveEntries());
-        editControls.add(addButton);
-        editControls.add(removeButton);
+        entryEditControls.add(addButton);
+        entryEditControls.add(removeButton);
         editControls.add(moveButton);
 
         JPanel entryPanel = new JPanel(new MigLayout("fill, insets 0", "[][grow][]", "[][grow]"));
@@ -1024,7 +1155,8 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
 
         @Override
         public boolean isCellEditable(int rowIndex, int columnIndex) {
-            return canEdit;
+            // Moving an entry to another group only changes the layout; the rest changes the map.
+            return COL_GROUP.equals(columns[columnIndex]) ? canEdit : canEditEntries;
         }
 
         @Override
