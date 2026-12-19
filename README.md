@@ -93,12 +93,13 @@ The plugin works the same in both modes, because it only uses the API. When you 
 
 ## Install
 
-1. In the Administrator, go to **Extensions** > **Install Extension** and choose `configmapgroups-0.2.9.zip`.
-2. Restart the OIE server, then log in to the Administrator again.
+1. Download `configmapgroups-1.0.0.zip` from the [releases](https://github.com/matthydehoog/config_map_groups/releases). The release notes list its SHA-256.
+2. In the Administrator, go to **Extensions** > **Install Extension** and choose `configmapgroups-1.0.0.zip`.
+3. Restart the OIE server, then log in to the Administrator again.
 
 The plugin is marked compatible with OIE 4.6.0, 4.6.1, 4.7.0 and 4.7.1 (the `mirthVersion` entry in `plugin.xml`). OIE only loads a plugin whose list contains its exact version, so add other versions there if you need them.
 
-The client jar is not signed. If your Administrator launcher refuses unsigned extension jars, sign `configmapgroups-client.jar` with your own certificate. `build.sh` has a commented-out `jarsigner` line for this.
+The server and client jars in a release are signed with the X Connections code-signing key, a self-signed certificate with a DigiCert timestamp, the same as the other X Connections plugins. The OIE and BridgeLink launchers don't check signatures. The Mirth Connect Administrator Launcher (MCAL) refuses self-signed jars unless it runs with `-Dallow-self-signed` in its `launcher.vmoptions`. Check a jar by hand with `jarsigner -verify -certs configmapgroups-client.jar`.
 
 ## Build from source
 
@@ -108,7 +109,23 @@ You need JDK 17 or newer and an installed OIE (the folder that contains `server-
 ./build.sh /opt/oie
 ```
 
-The zip is written to `build/configmapgroups-0.2.9.zip`.
+The zip is written to `build/configmapgroups-1.0.0.zip`.
+
+To sign the jars with your own certificate, pass a PKCS12 keystore. The password is read from the environment, so it stays off the command line:
+
+```
+SIGN_KEYSTORE=/path/to/codesign.p12 SIGN_STOREPASS=... ./build.sh /opt/oie
+```
+
+The alias is `x-connections` (`SIGN_ALIAS` to change it). The build checks the signatures and stops if a jar isn't signed.
+
+## Releasing
+
+1. Set the new version in `plugin.xml` (`pluginVersion`), `webadmin/plugin.json` (`version`), `build.sh` (`VERSION`) and the zip name in this README. The build checks that they agree (`.github/scripts/check-versions.sh`).
+2. Merge the pull request.
+3. Push a tag `v<version>` on the merge commit, for example `git tag v1.0.0 && git push origin v1.0.0`.
+
+The `Build` workflow builds and tests every pull request and push to `main` against OIE 4.6.0, unsigned. On a version tag it also builds the zip, signs the server and client jars in the `sign` job, and creates the GitHub release with the zip and its SHA-256. The `sign` job runs in the GitHub environment `release`, which holds the secrets `SIGNING_KEYSTORE_BASE64` (the PKCS12 file in base64) and `SIGNING_STOREPASS`, limited to `v*` tags. Without those secrets the job fails, so every release is signed. The keystore itself is never committed.
 
 The web tab is plain JavaScript and needs no npm packages. Its source is in `web-src/`. The web administrator loads a plugin as one file, so `tools/build-web.mjs` combines the source into `webadmin/web/plugin.js`, and that built file is committed. After you edit `web-src/`, rebuild it with Node 18 or newer:
 

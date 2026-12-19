@@ -3,11 +3,23 @@
 #
 #   ./build.sh /opt/oie
 #
-# Needs a JDK 17 or newer (javac and jar on the PATH).
+# Needs a JDK 17 or newer (javac, jar and jarsigner on the PATH).
+#
+# Signing (off unless SIGN_KEYSTORE is set): signs and verifies the server and client jars, the
+# same way as the other X Connections plugins (Claude-plugin-Eclipse-OIE). Some Administrator
+# launchers refuse unsigned extension jars.
+#
+#   SIGN_KEYSTORE=/path/to/codesign.p12 SIGN_STOREPASS=... ./build.sh /opt/oie
+#
+#   SIGN_KEYSTORE   PKCS12 keystore with the code-signing key
+#   SIGN_STOREPASS  its password (read from the environment, never on the command line)
+#   SIGN_ALIAS      key alias, default x-connections
+#   SIGN_TSA        timestamp server, default http://timestamp.digicert.com; the timestamp keeps
+#                   the signature valid after the certificate expires. Set it empty to skip.
 set -euo pipefail
 
 OIE_HOME="${1:?Usage: ./build.sh <path to your OIE install, the folder with server-lib and client-lib>}"
-VERSION="0.2.9"
+VERSION="1.0.0"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 BUILD="$HERE/build"
 
@@ -34,8 +46,21 @@ mkdir -p "$BUILD/dist/configmapgroups/webadmin/web"
 cp "$HERE/webadmin/plugin.json" "$BUILD/dist/configmapgroups/webadmin/"
 cp "$HERE/webadmin/web/plugin.js" "$BUILD/dist/configmapgroups/webadmin/web/"
 
-# Optional: sign the client jar if your Administrator launcher requires signed jars.
-#   jarsigner -keystore my.jks "$BUILD/dist/configmapgroups/configmapgroups-client.jar" myalias
+if [ -n "${SIGN_KEYSTORE:-}" ]; then
+    [ -f "$SIGN_KEYSTORE" ] || { echo "SIGN_KEYSTORE $SIGN_KEYSTORE not found" >&2; exit 1; }
+    [ -n "${SIGN_STOREPASS:-}" ] || { echo "SIGN_KEYSTORE is set, but SIGN_STOREPASS is empty" >&2; exit 1; }
+    tsa="${SIGN_TSA-http://timestamp.digicert.com}"
+    for j in configmapgroups-server.jar configmapgroups-client.jar; do
+        jarsigner -keystore "$SIGN_KEYSTORE" -storetype PKCS12 -storepass:env SIGN_STOREPASS \
+            ${tsa:+-tsa "$tsa"} "$BUILD/dist/configmapgroups/$j" "${SIGN_ALIAS:-x-connections}"
+        # A self-signed certificate gives warnings, so check for "jar verified." rather than the exit code.
+        if ! jarsigner -verify "$BUILD/dist/configmapgroups/$j" | grep -q '^jar verified\.'; then
+            echo "$j is not signed" >&2
+            exit 1
+        fi
+        echo "Signed $j"
+    done
+fi
 
 (cd "$BUILD/dist" && rm -f "../configmapgroups-$VERSION.zip" && jar --create --no-manifest --file "../configmapgroups-$VERSION.zip" configmapgroups)
 echo "Built $BUILD/configmapgroups-$VERSION.zip"
