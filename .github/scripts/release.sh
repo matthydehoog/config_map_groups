@@ -29,4 +29,8 @@ else
 
 SHA-256 of \`$(basename "${zip}")\`: \`${checksum}\`"
   run gh release create "${tag}" "${zip}" "${sum}" --verify-tag --title "${tag}" --notes "${notes}" --generate-notes
+  # A release created here with GITHUB_TOKEN fires no `release` event: build.yml then files the catalog PR itself.
+  if [ -n "${GITHUB_OUTPUT:-}" ] && [ "${DRY_RUN:-}" != "1" ]; then
+    echo "created=true" >> "${GITHUB_OUTPUT}"
+  fi
 fi
