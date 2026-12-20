@@ -459,11 +459,12 @@ export function register(platform) {
         const groupPanel = h('div', {
             className: 'panel',
             style: {
-                flex: '1 1 240px', minWidth: 200, margin: 0, display: 'flex', flexDirection: 'column',
+                flex: '1 1 300px', minWidth: 260, margin: 0, display: 'flex', flexDirection: 'column',
                 position: 'sticky', top: 0, maxHeight: 'calc(100vh - 140px)'
             }
         },
-            h('div', { className: 'panel-header' }, 'Groups', groupTools),
+            // Six tool buttons: let them wrap under the title rather than run past the panel edge.
+            h('div', { className: 'panel-header', style: { flexWrap: 'wrap', rowGap: 6 } }, 'Groups', groupTools),
             h('div', { className: 'panel-body', style: { flex: 1, minHeight: 0, overflow: 'auto', padding: 6 } },
                 h('ul', { style: { listStyle: 'none', margin: 0, padding: 0 } },
                     groupItem(ALL, 'All entries', false),
