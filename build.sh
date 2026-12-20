@@ -19,7 +19,7 @@
 set -euo pipefail
 
 OIE_HOME="${1:?Usage: ./build.sh <path to your OIE install, the folder with server-lib and client-lib>}"
-VERSION="1.1.0"
+VERSION="1.1.1"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 BUILD="$HERE/build"
 

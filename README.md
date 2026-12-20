@@ -103,8 +103,8 @@ With the [OIE Community Store](https://github.com/gibson9583/oie-community-store
 
 ### By hand
 
-1. Download `configmapgroups-1.1.0.zip` from the [releases](https://github.com/matthydehoog/config_map_groups/releases). The release notes list its SHA-256.
-2. In the Administrator, go to **Extensions** > **Install Extension** and choose `configmapgroups-1.1.0.zip`.
+1. Download `configmapgroups-1.1.1.zip` from the [releases](https://github.com/matthydehoog/config_map_groups/releases). The release notes list its SHA-256.
+2. In the Administrator, go to **Extensions** > **Install Extension** and choose `configmapgroups-1.1.1.zip`.
 3. Restart the OIE server, then log in to the Administrator again.
 
 The plugin is marked compatible with OIE 4.6.0, 4.6.1, 4.7.0 and 4.7.1 (the `mirthVersion` entry in `plugin.xml`). OIE only loads a plugin whose list contains its exact version, so add other versions there if you need them.
@@ -119,7 +119,7 @@ You need JDK 17 or newer and an installed OIE (the folder that contains `server-
 ./build.sh /opt/oie
 ```
 
-The zip is written to `build/configmapgroups-1.1.0.zip`.
+The zip is written to `build/configmapgroups-1.1.1.zip`.
 
 To sign the jars with your own certificate, pass a PKCS12 keystore. The password is read from the environment, so it stays off the command line:
 
@@ -133,7 +133,7 @@ The alias is `x-connections` (`SIGN_ALIAS` to change it). The build checks the s
 
 1. Set the new version in `plugin.xml` (`pluginVersion`), `webadmin/plugin.json` (`version`), `oie.json` (`version`), `build.sh` (`VERSION`) and the zip name in this README. The build checks that they agree (`.github/scripts/check-versions.sh`).
 2. Merge the pull request.
-3. Push a tag `v<version>` on the merge commit, for example `git tag v1.1.0 && git push origin v1.1.0`.
+3. Push a tag `v<version>` on the merge commit, for example `git tag v1.1.1 && git push origin v1.1.1`.
 
 The `Build` workflow builds and tests every pull request and push to `main` against OIE 4.6.0, unsigned. On a version tag it also builds the zip, signs the server and client jars in the `sign` job, and creates the GitHub release with the zip and its SHA-256. The `sign` job runs in the GitHub environment `release`, which holds the secrets `SIGNING_KEYSTORE_BASE64` (the PKCS12 file in base64) and `SIGNING_STOREPASS`, limited to `v*` tags. Without those secrets the job fails, so every release is signed. The keystore itself is never committed.
 
