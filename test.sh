@@ -11,5 +11,5 @@ CP="$(find "$OIE_HOME/server-lib" "$OIE_HOME/client-lib" -name '*.jar' | tr '\n'
 
 rm -rf "$OUT"
 mkdir -p "$OUT"
-javac --release 17 -proc:none -d "$OUT" -cp "$CP" $(find "$HERE/src/client" "$HERE/test" -name '*.java')
+javac --release 17 -proc:none -d "$OUT" -cp "$CP" $(find "$HERE/src/shared" "$HERE/src/client" "$HERE/test" -name '*.java')
 java -cp "$OUT:$CP" io.github.matthydehoog.configmapgroups.GroupLayoutTest

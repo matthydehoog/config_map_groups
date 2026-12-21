@@ -169,7 +169,7 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
             @Override
             public Void doInBackground() {
                 try {
-                    map = getFrame().mirthClient.getConfigurationMap();
+                    map = readConfigurationMap();
                     properties = getFrame().mirthClient.getPluginProperties(pluginName);
                 } catch (ClientException e) {
                     map = null;
@@ -254,7 +254,7 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
 
             @Override
             public Void doInBackground() throws Exception {
-                current = getFrame().mirthClient.getConfigurationMap();
+                current = readConfigurationMap();
                 mapChangedElsewhere = mapChanged && !sameMap(current, loadedMap);
                 layoutChangedElsewhere = !GroupLayout.readLenient(getFrame().mirthClient.getPluginProperties(pluginName)).sameAs(loadedLayout);
                 return null;
@@ -1364,4 +1364,14 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
         }
         super.removeNotify();
     }
+
+    /**
+     * Reads the configuration map through this plugin's own REST call, which needs View Config
+     * Map Groups rather than the engine's View Configuration Map. A role can then use this tab
+     * while the built-in Configuration Map tab is hidden.
+     */
+    private Map<String, ConfigurationProperty> readConfigurationMap() throws ClientException {
+        return getFrame().mirthClient.getServlet(ConfigMapGroupsServletInterface.class).getConfigurationMap();
+    }
+
 }

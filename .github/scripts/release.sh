@@ -25,7 +25,7 @@ if gh release view "${tag}" >/dev/null 2>&1; then
     run gh release upload "${tag}" "${zip}" "${sum}"
   fi
 else
-  notes="Install: *Extensions > Install Extension* with \`$(basename "${zip}")\` below, then restart the OIE server. The server and client jars are signed with the X Connections code-signing key.
+  notes="Install: *Extensions > Install Extension* with \`$(basename "${zip}")\` below, then restart the OIE server. The shared, server and client jars are signed with the X Connections code-signing key.
 
 SHA-256 of \`$(basename "${zip}")\`: \`${checksum}\`"
   run gh release create "${tag}" "${zip}" "${sum}" --verify-tag --title "${tag}" --notes "${notes}" --generate-notes

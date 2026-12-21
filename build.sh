@@ -5,7 +5,7 @@
 #
 # Needs a JDK 17 or newer (javac, jar and jarsigner on the PATH).
 #
-# Signing (off unless SIGN_KEYSTORE is set): signs and verifies the server and client jars, the
+# Signing (off unless SIGN_KEYSTORE is set): signs and verifies the shared, server and client jars, the
 # same way as the other X Connections plugins (Claude-plugin-Eclipse-OIE). Some Administrator
 # launchers refuse unsigned extension jars.
 #
@@ -19,7 +19,7 @@
 set -euo pipefail
 
 OIE_HOME="${1:?Usage: ./build.sh <path to your OIE install, the folder with server-lib and client-lib>}"
-VERSION="1.1.0"
+VERSION="1.2.0"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 BUILD="$HERE/build"
 
@@ -31,11 +31,14 @@ fi
 CP="$(find "$OIE_HOME/server-lib" "$OIE_HOME/client-lib" -name '*.jar' | tr '\n' ':')"
 
 rm -rf "$BUILD"
-mkdir -p "$BUILD/classes/server" "$BUILD/classes/client" "$BUILD/dist/configmapgroups"
+mkdir -p "$BUILD/classes/shared" "$BUILD/classes/server" "$BUILD/classes/client" "$BUILD/dist/configmapgroups"
 
-javac --release 17 -proc:none -d "$BUILD/classes/server" -cp "$CP" $(find "$HERE/src/server" -name '*.java')
-javac --release 17 -proc:none -d "$BUILD/classes/client" -cp "$CP" $(find "$HERE/src/client" -name '*.java')
+# shared = the REST interface, used by both the server and the client.
+javac --release 17 -proc:none -d "$BUILD/classes/shared" -cp "$CP" $(find "$HERE/src/shared" -name '*.java')
+javac --release 17 -proc:none -d "$BUILD/classes/server" -cp "$BUILD/classes/shared:$CP" $(find "$HERE/src/server" -name '*.java')
+javac --release 17 -proc:none -d "$BUILD/classes/client" -cp "$BUILD/classes/shared:$CP" $(find "$HERE/src/client" -name '*.java')
 
+jar --create --file "$BUILD/dist/configmapgroups/configmapgroups-shared.jar" -C "$BUILD/classes/shared" .
 jar --create --file "$BUILD/dist/configmapgroups/configmapgroups-server.jar" -C "$BUILD/classes/server" .
 jar --create --file "$BUILD/dist/configmapgroups/configmapgroups-client.jar" -C "$BUILD/classes/client" .
 cp "$HERE/plugin.xml" "$BUILD/dist/configmapgroups/"
@@ -50,7 +53,7 @@ if [ -n "${SIGN_KEYSTORE:-}" ]; then
     [ -f "$SIGN_KEYSTORE" ] || { echo "SIGN_KEYSTORE $SIGN_KEYSTORE not found" >&2; exit 1; }
     [ -n "${SIGN_STOREPASS:-}" ] || { echo "SIGN_KEYSTORE is set, but SIGN_STOREPASS is empty" >&2; exit 1; }
     tsa="${SIGN_TSA-http://timestamp.digicert.com}"
-    for j in configmapgroups-server.jar configmapgroups-client.jar; do
+    for j in configmapgroups-shared.jar configmapgroups-server.jar configmapgroups-client.jar; do
         jarsigner -keystore "$SIGN_KEYSTORE" -storetype PKCS12 -storepass:env SIGN_STOREPASS \
             ${tsa:+-tsa "$tsa"} "$BUILD/dist/configmapgroups/$j" "${SIGN_ALIAS:-x-connections}"
         # A self-signed certificate gives warnings, so check for "jar verified." rather than the exit code.
