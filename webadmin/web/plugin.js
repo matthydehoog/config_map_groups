@@ -465,6 +465,11 @@ export function register(platform) {
     // Edit Configuration Map. A save that only changes groups doesn't send the map. Without
     // such a plugin, or on a web client without checkTask, everything is allowed; the server
     // checks again on save.
+    // Reads the map through the plugin's own REST call, which needs View Config Map Groups
+    // rather than the engine's View Configuration Map, so a role can use this tab while the
+    // built-in Configuration Map tab is hidden. Same response shape as GET /server/configurationMap.
+    const readConfigurationMap = () => api.get('/extensions/configmapgroups/configurationMap');
+
     const allowed = (group, task) => (typeof platform.checkTask === 'function' ? platform.checkTask(group, task) !== false : true);
     const mayEdit = () => allowed(TASK_GROUP, 'doSave');
     const mayEditEntries = () => mayEdit() && allowed('settings_Configuration Map', 'doSave');
@@ -524,7 +529,7 @@ export function register(platform) {
             setPhase(p => (p === 'ready' ? 'ready' : 'loading'));
             try {
                 const [rawMap, rawProps] = await Promise.all([
-                    api.server.configurationMap(),
+                    readConfigurationMap(),
                     api.extensions.properties(PLUGIN_NAME).catch(() => null)
                 ]);
                 if (!mounted.current) return;
@@ -569,7 +574,7 @@ export function register(platform) {
             let mapSaved = false;
             try {
                 const [rawMap, rawProps] = await Promise.all([
-                    api.server.configurationMap(),
+                    readConfigurationMap(),
                     api.extensions.properties(PLUGIN_NAME).catch(() => null)
                 ]);
                 const serverRows = mapToRows(rawMap, {});

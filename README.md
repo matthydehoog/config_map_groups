@@ -20,7 +20,7 @@ Groups only change how keys are shown. Keys stay flat, so `$cfg('key')`, `config
 - **All entries** shows every key. **(Ungrouped)** shows keys that are not in a group yet, such as keys added in the built-in Configuration Map tab.
 - Filter by key or comment, and show or hide values. Values are edited the same way as in the built-in tab.
 - Export one group to a `.cmgroup` file, or every group to its own file at once, and import a file into one group, without touching the rest of the map.
-- Works with the [Role-Based Access Control](https://github.com/diridium-com/role-based-access-control) plugin.
+- Works with the [Role-Based Access Control](https://github.com/diridium-com/role-based-access-control) plugin, which can also hide the built-in Configuration Map tab so only Config Map Groups is left.
 - Works with the configuration map stored in a file or in the database.
 
 ## Swing Administrator
@@ -74,13 +74,29 @@ With the [Role-Based Access Control](https://github.com/diridium-com/role-based-
 
 ![The Configuration Map Groups section in the role editor](docs/images/rbac-role-editor.png)
 
-- **View Config Map Groups**: shows the Config Map Groups tab, its Refresh task, Export Group and Export All Groups.
+- **View Config Map Groups**: shows the Config Map Groups tab with its entries, its Refresh task, Export Group and Export All Groups.
 - **Save Config Map Groups**: New, Rename, Delete and reorder groups, move entries between groups, Import into Group, and Save.
 
-The tab also reads the configuration map itself, so a role needs the engine's **View Configuration Map** to see entries. Adding, editing, removing or importing entries also needs **Edit Configuration Map**. A role with Save Config Map Groups but without Edit Configuration Map can still organise groups: a save that only changes groups doesn't send the map. Without Save Config Map Groups, the tab is read-only in both the Swing and the web administrator. The server enforces the same permissions. The permissions are registered when the engine starts, so restart it after installing or updating this plugin.
+The tab reads the configuration map through the plugin's own API call, so View Config Map Groups is enough to see the entries. It doesn't need the engine's **View Configuration Map**. Adding, editing, removing or importing entries does need the engine's **Edit Configuration Map**. A role with Save Config Map Groups but without Edit Configuration Map can still organise groups: a save that only changes groups doesn't send the map. Without Save Config Map Groups, the tab is read-only in both the Swing and the web administrator. The server enforces the same permissions. The permissions are registered when the engine starts, so restart it after installing or updating this plugin.
+
+### Hide the built-in Configuration Map tab
+
+The built-in **Configuration Map** tab stays in Settings next to Config Map Groups. If you don't want a user to see it anymore, untick **viewConfigurationMap** in the **Configuration Map** section of that user's role:
+
+![The Configuration Map section in the role editor, with viewConfigurationMap and editConfigurationMap unticked](docs/images/rbac-hide-configuration-map.png)
+
+After the user logs in again, Settings shows Config Map Groups but no Configuration Map tab:
+
+![Settings with the Config Map Groups tab and without the Configuration Map tab](docs/images/settings-without-configuration-map.png)
+
+- Leave **editConfigurationMap** ticked if the user should still add, edit, remove or import entries in Config Map Groups. The built-in tab stays hidden, because it only appears with viewConfigurationMap. Untick both, as in the picture, if the user should only organise groups.
+- The role needs **View Config Map Groups** to see the entries, and **Save Config Map Groups** to change groups.
+- This works in the Swing and the web administrator. It needs Configuration Map Groups 1.2.0 or later: older versions read the map through the engine's own call, so the Config Map Groups tab failed with `Missing permission: viewConfigurationMap`.
+- A user with View Config Map Groups can read every configuration map value through this plugin, the same as with viewConfigurationMap. Only give it to roles that may see those values.
 
 ## How it stores data
 
+- The tab reads the configuration map through the plugin's own call, `GET /api/extensions/configmapgroups/configurationMap`. It returns the same data as `GET /api/server/configurationMap`, but needs View Config Map Groups instead of the engine's View Configuration Map.
 - The configuration map is saved through the normal API (`PUT /api/server/configurationMap`), the same way the built-in tab saves it, but only when you changed entries. A save that only changes groups leaves the map alone.
 - The group layout is saved as this plugin's properties (`PUT /api/extensions/Configuration Map Groups/properties`), as two JSON values: the list of groups and a key-to-group map. Assignments for keys that no longer exist are dropped when you save.
 - Before it saves, the tab checks whether the map (when you changed entries) or the groups changed on the server since you loaded them, for example in the built-in tab or by another user. If they did, the tab asks before it overwrites those changes.
@@ -103,8 +119,8 @@ With the [OIE Community Store](https://github.com/gibson9583/oie-community-store
 
 ### By hand
 
-1. Download `configmapgroups-1.1.0.zip` from the [releases](https://github.com/matthydehoog/config_map_groups/releases). The release notes list its SHA-256.
-2. In the Administrator, go to **Extensions** > **Install Extension** and choose `configmapgroups-1.1.0.zip`.
+1. Download `configmapgroups-1.2.0.zip` from the [releases](https://github.com/matthydehoog/config_map_groups/releases). The release notes list its SHA-256.
+2. In the Administrator, go to **Extensions** > **Install Extension** and choose `configmapgroups-1.2.0.zip`.
 3. Restart the OIE server, then log in to the Administrator again.
 
 The plugin is marked compatible with OIE 4.6.0, 4.6.1, 4.7.0 and 4.7.1 (the `mirthVersion` entry in `plugin.xml`). OIE only loads a plugin whose list contains its exact version, so add other versions there if you need them.
@@ -119,7 +135,7 @@ You need JDK 17 or newer and an installed OIE (the folder that contains `server-
 ./build.sh /opt/oie
 ```
 
-The zip is written to `build/configmapgroups-1.1.0.zip`.
+The zip is written to `build/configmapgroups-1.2.0.zip`.
 
 To sign the jars with your own certificate, pass a PKCS12 keystore. The password is read from the environment, so it stays off the command line:
 
@@ -133,7 +149,7 @@ The alias is `x-connections` (`SIGN_ALIAS` to change it). The build checks the s
 
 1. Set the new version in `plugin.xml` (`pluginVersion`), `webadmin/plugin.json` (`version`), `oie.json` (`version`), `build.sh` (`VERSION`) and the zip name in this README. The build checks that they agree (`.github/scripts/check-versions.sh`).
 2. Merge the pull request.
-3. Push a tag `v<version>` on the merge commit, for example `git tag v1.1.0 && git push origin v1.1.0`.
+3. Push a tag `v<version>` on the merge commit, for example `git tag v1.2.0 && git push origin v1.2.0`.
 
 The `Build` workflow builds and tests every pull request and push to `main` against OIE 4.6.0, unsigned. On a version tag it also builds the zip, signs the server and client jars in the `sign` job, and creates the GitHub release with the zip and its SHA-256. The `sign` job runs in the GitHub environment `release`, which holds the secrets `SIGNING_KEYSTORE_BASE64` (the PKCS12 file in base64) and `SIGNING_STOREPASS`, limited to `v*` tags. Without those secrets the job fails, so every release is signed. The keystore itself is never committed.
 
@@ -154,7 +170,7 @@ node test/web/layout.test.mjs       # web tab helpers and a render check
 
 ## Known limits
 
-- The built-in Configuration Map tab can't be replaced or hidden by a plugin, so both tabs exist side by side. The built-in Import Map and Export Map buttons still work on the whole map and don't know about groups.
+- The built-in Configuration Map tab can't be replaced or hidden by a plugin, so both tabs exist side by side. With the Role-Based Access Control plugin you can hide it per role, see [Hide the built-in Configuration Map tab](#hide-the-built-in-configuration-map-tab). The built-in Import Map and Export Map buttons still work on the whole map and don't know about groups.
 - Saving entry changes replaces the whole map, the same as in the built-in tab. The check for changes made elsewhere lowers the risk, but it doesn't lock the map.
 - Groups are one level deep. There are no nested groups.
 

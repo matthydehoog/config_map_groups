@@ -13,15 +13,16 @@ import com.mirth.connect.plugins.ServicePlugin;
  * It does no work at runtime. It exists so that the server knows the plugin, which lets the
  * client store the group layout as this plugin's properties through the standard extension API
  * (GET/PUT /extensions/{name}/properties), and so that the plugin shows up with view and save
- * permissions.
+ * permissions. The plugin's own REST call, which reads the configuration map, is
+ * {@link ConfigMapGroupsServlet}.
  */
 public class ConfigMapGroupsService implements ServicePlugin {
 
     /** Must equal the name in plugin.xml: plugin properties are stored under this name. */
-    public static final String PLUGIN_NAME = "Configuration Map Groups";
+    public static final String PLUGIN_NAME = ConfigMapGroupsServletInterface.PLUGIN_NAME;
 
-    public static final String PERMISSION_VIEW = "View Config Map Groups";
-    public static final String PERMISSION_SAVE = "Save Config Map Groups";
+    public static final String PERMISSION_VIEW = ConfigMapGroupsServletInterface.PERMISSION_VIEW;
+    public static final String PERMISSION_SAVE = ConfigMapGroupsServletInterface.PERMISSION_SAVE;
 
     @Override
     public String getPluginPointName() {
@@ -45,6 +46,9 @@ public class ConfigMapGroupsService implements ServicePlugin {
         return new Properties();
     }
 
+    /** The plugin's own read of the configuration map, see ConfigMapGroupsServletInterface. */
+    static final String OPERATION_GET_MAP = "getConfigMapGroupsConfigurationMap";
+
     /** Task pane key of the "Config Map Groups" settings tab (settings_ + tab name). */
     static final String TASK_GROUP = TaskConstants.SETTINGS_KEY_PREFIX + "Config Map Groups";
 
@@ -59,8 +63,8 @@ public class ConfigMapGroupsService implements ServicePlugin {
     @Override
     public ExtensionPermission[] getExtensionPermissions() {
         ExtensionPermission view = new ExtensionPermission(PLUGIN_NAME, PERMISSION_VIEW,
-                "Displays the Config Map Groups tab and exports groups. Reading the entries also needs View Configuration Map.",
-                new String[] { ExtensionServletInterface.OPERATION_PLUGIN_PROPERTIES_GET },
+                "Displays the Config Map Groups tab with its entries, and exports groups. Doesn't need View Configuration Map.",
+                new String[] { ExtensionServletInterface.OPERATION_PLUGIN_PROPERTIES_GET, OPERATION_GET_MAP },
                 tasks(TaskConstants.SETTINGS_REFRESH, "doExportGroup", "doExportAllGroups"));
         ExtensionPermission save = new ExtensionPermission(PLUGIN_NAME, PERMISSION_SAVE,
                 "Allows creating, renaming and deleting groups, moving entries between groups, and saving. Adding, editing, removing or importing entries also needs Edit Configuration Map.",
