@@ -432,3 +432,42 @@ export function groupFromHeader(header) {
     }
     return null;
 }
+
+/** What an import can do to an entry, in the order the preview lists them. */
+const IMPORT_KINDS = ['new', 'changed', 'moved', 'unchanged'];
+
+/**
+ * What Import into Group would do to each entry in a file, so it can be shown before
+ * it is applied. target is the group to import into, or null for ungrouped. The same
+ * rules and wording as the Swing tab (ImportPlan.java).
+ * Returns { changes: [{ key, kind, description, current, incoming }], counts, summary, empty };
+ * current is null for a new key.
+ */
+export function importPlan(rows, incoming, target) {
+    // Blank and missing are the same, as when the tab checks whether there is something to save.
+    const norm = s => (s === null || s === undefined || String(s).trim() === '' ? '' : String(s));
+    const byKey = new Map();
+    for (const r of rows) if (!byKey.has(r.key)) byKey.set(r.key, r);
+    const changes = incoming.map(imp => {
+        const current = byKey.get(imp.key) || null;
+        const line = (kind, description) => ({ key: imp.key, kind, description, current, incoming: imp });
+        if (!current) return line('new', 'New');
+        const value = norm(current.value) !== norm(imp.value);
+        const comment = norm(current.comment) !== norm(imp.comment);
+        const moved = (current.group || null) !== target;
+        const from = current.group || UNGROUPED;
+        if (value || comment) {
+            return line('changed', (value && comment ? 'Value and comment changed' : value ? 'Value changed' : 'Comment changed') + (moved ? `, moves from ${from}` : ''));
+        }
+        return moved ? line('moved', `Moves from ${from}`) : line('unchanged', 'No change');
+    });
+    changes.sort((a, b) => IMPORT_KINDS.indexOf(a.kind) - IMPORT_KINDS.indexOf(b.kind));
+    const counts = {};
+    for (const k of IMPORT_KINDS) counts[k] = changes.filter(c => c.kind === k).length;
+    return {
+        changes,
+        counts,
+        summary: IMPORT_KINDS.filter(k => counts[k]).map(k => `${counts[k]} ${k}`).join(', '),
+        empty: counts.unchanged === changes.length
+    };
+}

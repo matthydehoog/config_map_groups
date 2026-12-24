@@ -130,6 +130,35 @@ public class GroupLayoutTest {
             }
         }
 
+        // Import preview: what an import would do to each entry, new and changed ones first.
+        java.util.Map<String, ImportPlan.Item> current = new java.util.HashMap<String, ImportPlan.Item>();
+        current.put("same", new ImportPlan.Item("same", "1", "c", "A"));
+        current.put("moves", new ImportPlan.Item("moves", "1", null, null));
+        current.put("value", new ImportPlan.Item("value", "old", "c", "A"));
+        current.put("comment", new ImportPlan.Item("comment", "1", "old", "A"));
+        current.put("both", new ImportPlan.Item("both", "old", "old", "B"));
+        current.put("blank", new ImportPlan.Item("blank", null, " ", "A"));
+        java.util.Map<String, String[]> incoming = new java.util.LinkedHashMap<String, String[]>();
+        incoming.put("same", new String[] { "1", "c" });
+        incoming.put("moves", new String[] { "1", "" });
+        incoming.put("value", new String[] { "new", "c" });
+        incoming.put("comment", new String[] { "1", "new" });
+        incoming.put("both", new String[] { "new", "new" });
+        incoming.put("blank", new String[] { "", "" });
+        incoming.put("added", new String[] { "1", "" });
+        ImportPlan plan = ImportPlan.create(current, incoming, "A");
+        StringBuilder lines = new StringBuilder();
+        for (ImportPlan.Change change : plan.changes) {
+            lines.append(change.incoming.key).append(": ").append(change.description).append('\n');
+        }
+        check(lines.toString().equals("added: New\nvalue: Value changed\ncomment: Comment changed\nboth: Value and comment changed, moves from B\n"
+                + "moves: Moves from (Ungrouped)\nsame: No change\nblank: No change\n"), "import preview: " + lines);
+        check(plan.summary().equals("1 new, 3 changed, 1 moved, 2 unchanged"), "import summary: " + plan.summary());
+        check(!plan.isEmpty(), "an import with changes is not empty");
+        java.util.Map<String, String[]> sameOnly = java.util.Map.of("same", new String[] { "1", "c" });
+        check(ImportPlan.create(current, sameOnly, "A").isEmpty(), "an import without changes is empty");
+        check(ImportPlan.create(current, sameOnly, null).summary().equals("1 moved"), "importing into another group moves the entry");
+
         System.out.println("All GroupLayout checks passed.");
     }
 

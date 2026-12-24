@@ -436,6 +436,45 @@ function groupFromHeader(header) {
     return null;
 }
 
+/** What an import can do to an entry, in the order the preview lists them. */
+const IMPORT_KINDS = ['new', 'changed', 'moved', 'unchanged'];
+
+/**
+ * What Import into Group would do to each entry in a file, so it can be shown before
+ * it is applied. target is the group to import into, or null for ungrouped. The same
+ * rules and wording as the Swing tab (ImportPlan.java).
+ * Returns { changes: [{ key, kind, description, current, incoming }], counts, summary, empty };
+ * current is null for a new key.
+ */
+function importPlan(rows, incoming, target) {
+    // Blank and missing are the same, as when the tab checks whether there is something to save.
+    const norm = s => (s === null || s === undefined || String(s).trim() === '' ? '' : String(s));
+    const byKey = new Map();
+    for (const r of rows) if (!byKey.has(r.key)) byKey.set(r.key, r);
+    const changes = incoming.map(imp => {
+        const current = byKey.get(imp.key) || null;
+        const line = (kind, description) => ({ key: imp.key, kind, description, current, incoming: imp });
+        if (!current) return line('new', 'New');
+        const value = norm(current.value) !== norm(imp.value);
+        const comment = norm(current.comment) !== norm(imp.comment);
+        const moved = (current.group || null) !== target;
+        const from = current.group || UNGROUPED;
+        if (value || comment) {
+            return line('changed', (value && comment ? 'Value and comment changed' : value ? 'Value changed' : 'Comment changed') + (moved ? `, moves from ${from}` : ''));
+        }
+        return moved ? line('moved', `Moves from ${from}`) : line('unchanged', 'No change');
+    });
+    changes.sort((a, b) => IMPORT_KINDS.indexOf(a.kind) - IMPORT_KINDS.indexOf(b.kind));
+    const counts = {};
+    for (const k of IMPORT_KINDS) counts[k] = changes.filter(c => c.kind === k).length;
+    return {
+        changes,
+        counts,
+        summary: IMPORT_KINDS.filter(k => counts[k]).map(k => `${counts[k]} ${k}`).join(', '),
+        empty: counts.unchanged === changes.length
+    };
+}
+
 // ---- web-src/panel.js ----
 // Config Map Groups tab for the OIE web administrator (Web Support plugin).
 // Plain JavaScript (no build step): React comes from platform.React and the
@@ -474,20 +513,58 @@ export function register(platform) {
     const mayEdit = () => allowed(TASK_GROUP, 'doSave');
     const mayEditEntries = () => mayEdit() && allowed('settings_Configuration Map', 'doSave');
 
-    // A dialog with a drop-down list. Resolves with the chosen value, or null when cancelled.
-    function chooseDialog(title, message, options, initial, okLabel) {
+    // The Import into Group dialog: pick a group, and see what the import would do to each
+    // entry. planFor(option) gives the plan for a chosen group. Resolves with the chosen
+    // option, or null when cancelled.
+    function importDialog(message, options, initial, showValues, planFor) {
         const ui = platform.ui;
+        const el = ui.h;
         return new Promise(resolve => {
             let done = false;
             const finish = v => { if (!done) { done = true; resolve(v); } };
-            const sel = ui.select(options, initial, { style: { width: '100%', marginTop: '8px' } });
+            const sel = ui.select(options, initial, { style: { flex: '1', minWidth: '0' }, 'aria-label': 'Import into' });
+            const show = el('input', { type: 'checkbox', checked: showValues });
+            const summary = el('div', { style: { margin: '10px 0 6px', fontWeight: '600' }, role: 'status' });
+            const tbody = el('tbody');
+            const shown = v => (v === '' ? '(blank)' : show.checked ? v : '********');
+            const cell = (text, muted) => el('td', {
+                title: text,
+                style: { maxWidth: '190px', overflow: 'hidden', textOverflow: 'ellipsis', opacity: muted ? '0.55' : '1' }
+            }, text);
+            const update = () => {
+                const plan = planFor(sel.value);
+                summary.textContent = `${plan.empty ? 'Nothing would change' : 'This import'}: ${plan.summary}.`;
+                tbody.replaceChildren(...plan.changes.map(c => {
+                    const muted = c.kind === 'unchanged';
+                    return el('tr', null,
+                        cell(c.key, muted),
+                        cell(c.description, muted),
+                        cell(c.current ? shown(c.current.value) : '', muted),
+                        cell(shown(c.incoming.value), muted),
+                        cell(c.current ? c.current.comment : '', muted),
+                        cell(c.incoming.comment, muted));
+                }));
+            };
+            sel.addEventListener('change', update);
+            show.addEventListener('change', update);
+            update();
+            const headers = ['Key', 'Change', 'Current value', 'New value', 'Current comment', 'New comment'];
             ui.modal({
-                title,
-                body: ui.h('div', { style: { overflowWrap: 'anywhere' } }, ui.h('div', null, message), sel),
+                title: 'Import into group',
+                size: 'wide',
+                body: el('div', null,
+                    el('div', { style: { overflowWrap: 'anywhere' } }, message),
+                    el('div', { style: { display: 'flex', gap: '10px', alignItems: 'center', marginTop: '10px' } },
+                        el('span', null, 'Import into:'), sel,
+                        el('label', { style: { display: 'flex', gap: '4px', alignItems: 'center' } }, show, 'Show values')),
+                    summary,
+                    el('div', { style: { overflow: 'auto', maxHeight: '45vh' } },
+                        el('table', { class: 'dt' }, el('thead', null, el('tr', null, headers.map(t => el('th', null, t)))), tbody)),
+                    el('div', { style: { marginTop: '10px' } }, "Entries that aren't in the file are not changed. Click Save afterwards to store the import.")),
                 onClose: () => finish(null),
                 buttons: [
                     { label: 'Cancel', onClick: () => finish(null) },
-                    { label: okLabel, primary: true, onClick: () => finish(sel.value) }
+                    { label: 'Import', primary: true, onClick: () => finish(sel.value) }
                 ]
             });
         });
@@ -510,6 +587,8 @@ export function register(platform) {
         const loadedLayoutRef = useRef('');
         const selectedRef = useRef(selectedGroup);
         selectedRef.current = selectedGroup;
+        const showValuesRef = useRef(showValues);
+        showValuesRef.current = showValues;
         const stateRef = useRef({ rows, groups });
         stateRef.current = { rows, groups };
         const mounted = useRef(true);
@@ -749,6 +828,7 @@ export function register(platform) {
         // Merges a .properties file (an Export Group file or any configuration map
         // export) into one group: keys that exist get the file's value and comment
         // and move to the group, new keys are added. Other entries are left alone.
+        // A dialog shows what would happen to each entry before anything is changed.
         // Nothing is stored until Save.
         async function importIntoGroup(id) {
             if (!mayEditEntries()) return;
@@ -770,16 +850,16 @@ export function register(platform) {
             options.push({ value: NONE, label: UNGROUPED });
             currentGroups.forEach(g => options.push({ value: g, label: g }));
             const initial = named ? (namedExisting || NEW) : (id !== ALL && id !== NONE && currentGroups.includes(id) ? id : NONE);
-            const keys = new Set(current.map(r => r.key));
-            const existing = incoming.filter(r => keys.has(r.key)).length;
             const n = incoming.length;
             const message = `Import ${n} ${n === 1 ? 'entry' : 'entries'} from ${file.name}.`
-                + (existing ? ` ${existing} of these keys already ${existing === 1 ? 'exists. Its' : 'exist. Their'} value and comment will be replaced and ${existing === 1 ? 'it' : 'they'} will be moved into the chosen group.` : '')
-                + (parsed.skippedIncludes ? ` ${parsed.skippedIncludes} include ${parsed.skippedIncludes === 1 ? 'line was' : 'lines were'} ignored: Import into Group doesn't load other files.` : '')
-                + ' Other entries are not changed. Import into:';
-            const choice = await chooseDialog('Import into group', message, options, initial, 'Import');
+                + (parsed.skippedIncludes ? ` ${parsed.skippedIncludes} include ${parsed.skippedIncludes === 1 ? 'line was' : 'lines were'} ignored: Import into Group doesn't load other files.` : '');
+            const targetOf = option => (option === NEW ? named : option === NONE ? null : option);
+            const planFor = option => importPlan(current, incoming, targetOf(option));
+            const choice = await importDialog(message, options, initial, showValuesRef.current, planFor);
             if (choice === null || choice === undefined) return;
-            const target = choice === NEW ? named : choice === NONE ? null : choice;
+            const target = targetOf(choice);
+            const plan = planFor(choice);
+            if (plan.empty) { toast(`Every entry in ${file.name} is already the same here, so nothing was changed.`); return; }
 
             const byKey = new Map(incoming.map(r => [r.key, r]));
             setRows(rs => {
@@ -799,8 +879,7 @@ export function register(platform) {
             setChecked(new Set());
             setFilter('');
             dirty();
-            const added = n - existing;
-            toast(`Imported ${n} ${n === 1 ? 'entry' : 'entries'} into "${target === null ? UNGROUPED : target}" (${added} new, ${existing} updated). Click Save to store them.`);
+            toast(`Imported ${file.name} into "${target === null ? UNGROUPED : target}": ${plan.summary}. Click Save to store the changes.`);
         }
 
         function moveGroup(name, delta) {
