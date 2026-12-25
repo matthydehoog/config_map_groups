@@ -69,6 +69,7 @@ jobs:
         with:
           name: configmapgroups-unsigned
           path: build/configmapgroups-*.zip
+          retention-days: 7
 
   # Only on a version tag, after the build above passed: builds the release zip and signs the
   # server and client jars with the X Connections code-signing key (secrets SIGNING_KEYSTORE_BASE64,
@@ -133,6 +134,7 @@ jobs:
         with:
           name: configmapgroups
           path: build/configmapgroups-*.zip
+          retention-days: 7
 
   release:
     outputs:
