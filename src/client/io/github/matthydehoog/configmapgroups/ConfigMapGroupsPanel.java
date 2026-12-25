@@ -627,7 +627,8 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
 
     /**
      * Merges a group file (.cmgroup) or a .properties file into one group: keys from the file are added, or updated and moved
-     * into the group when they already exist. Entries that aren't in the file are not changed.
+     * into the group when they already exist. Entries that aren't in the file are not changed. A
+     * dialog shows what would happen to each entry before anything is changed.
      * Nothing is stored until Save.
      */
     public void doImportIntoGroup() {
@@ -664,13 +665,6 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
             return;
         }
 
-        int existing = 0;
-        for (Row row : rows) {
-            if (imported.containsKey(row.key)) {
-                existing++;
-            }
-        }
-
         // Offer: the group named in the file (new if needed), then (Ungrouped) and every group.
         List<String> options = new ArrayList<String>();
         String newGroupOption = null;
@@ -693,26 +687,31 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
                 : headerGroup != null ? headerGroup
                 : item != null && item.kind == GroupItem.Kind.GROUP ? item.name : UNGROUPED_LABEL;
 
-        String message = "Import " + imported.size() + " entr" + (imported.size() == 1 ? "y" : "ies") + " from " + file.getName() + ".";
-        if (existing > 0) {
-            message += "\n" + existing + (existing == 1 ? " of these keys already exists. Its" : " of these keys already exist. Their")
-                    + " value and comment will be replaced\nand " + (existing == 1 ? "it" : "they") + " will be moved into the chosen group.";
+        Map<String, ImportPlan.Item> current = new java.util.HashMap<String, ImportPlan.Item>();
+        for (Row row : rows) {
+            current.putIfAbsent(row.key, new ImportPlan.Item(row.key, row.value, row.comment, row.group));
         }
+        final String newOption = newGroupOption;
+        final String newGroup = headerGroup;
+        java.util.function.Function<String, String> targetOf = option -> option.equals(newOption) ? newGroup : UNGROUPED_LABEL.equals(option) ? null : option;
+
+        List<String> intro = new ArrayList<String>();
+        intro.add("Import " + imported.size() + " entr" + (imported.size() == 1 ? "y" : "ies") + " from " + file.getName() + ".");
         if (skippedIncludes > 0) {
-            message += "\n" + skippedIncludes + " include line" + (skippedIncludes == 1 ? " was" : "s were") + " ignored: Import into Group doesn't load other files.";
+            intro.add(skippedIncludes + " include line" + (skippedIncludes == 1 ? " was" : "s were") + " ignored: Import into Group doesn't load other files.");
         }
-        message += "\nOther entries are not changed. Click Save afterwards to store the import.\n\nImport into:";
-        Object choice = JOptionPane.showInputDialog(this, message, "Import into Group", JOptionPane.PLAIN_MESSAGE, null, options.toArray(), initial);
-        if (choice == null) {
+        ImportPreviewPanel preview = new ImportPreviewPanel(intro, options, initial, showValuesCheckbox.isSelected(), option -> ImportPlan.create(current, imported, targetOf.apply(option)));
+        if (!preview.showDialog(getFrame())) {
             return;
         }
 
-        String target;
-        if (choice.equals(newGroupOption)) {
-            target = headerGroup;
+        String target = targetOf.apply(preview.getChoice());
+        if (preview.getPlan().isEmpty()) {
+            getFrame().alertInformation(this, "Every entry in " + file.getName() + " is already the same here, so nothing was changed.");
+            return;
+        }
+        if (preview.getChoice().equals(newOption)) {
             groups.add(target);
-        } else {
-            target = UNGROUPED_LABEL.equals(choice) ? null : (String) choice;
         }
 
         Map<String, Row> byKey = new java.util.HashMap<String, Row>();

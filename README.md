@@ -19,7 +19,7 @@ Groups only change how keys are shown. Keys stay flat, so `$cfg('key')`, `config
 - Move entries by dragging them onto a group, by picking a group in the **Group** column, or with **Move...**.
 - **All entries** shows every key. **(Ungrouped)** shows keys that are not in a group yet, such as keys added in the built-in Configuration Map tab.
 - Filter by key or comment, and show or hide values. Values are edited the same way as in the built-in tab.
-- Export one group to a `.cmgroup` file, or every group to its own file at once, and import a file into one group, without touching the rest of the map.
+- Export one group to a `.cmgroup` file, or every group to its own file at once, and import a file into one group, without touching the rest of the map. A preview shows what an import will add or change before you apply it.
 - Works with the [Role-Based Access Control](https://github.com/diridium-com/role-based-access-control) plugin, which can also hide the built-in Configuration Map tab so only Config Map Groups is left.
 - Works with the configuration map stored in a file or in the database.
 
@@ -42,7 +42,15 @@ Select a group on the left to see only its entries. With **Show values** off, va
 
 **Import into Group** reads a `.cmgroup` file, or any `.properties` file such as one from the built-in Export Map, and merges it into one group. If the file was made by Export Group, its group is preselected, and it is created when it doesn't exist yet.
 
-![The Import into Group dialog](docs/images/swing-import-into-group.png)
+![The Import into Group dialog, listing new, changed, moved and unchanged entries](docs/images/swing-import-into-group.png)
+
+The dialog lists every entry in the file, with its current and new value and comment, and what the import does to it. Nothing changes until you click **Import**.
+
+- The preview compares the file with what the tab shows, including changes you haven't saved yet. It is updated when you choose another group, because that decides which entries move.
+- Values are masked unless **Show values** is on. The dialog starts with the setting of the tab. A blank value is shown as `(blank)`, also when values are masked.
+- Entries that would not change are at the bottom, in grey. If nothing would change at all, Import leaves the tab as it is.
+
+What an import does:
 
 - Keys that are new are added to the group.
 - Keys that already exist get the value and comment from the file and move into the group.
@@ -65,6 +73,9 @@ The web tab works the same way as the Swing tab:
 - On the left you have All entries, (Ungrouped) and your groups, one line each. The buttons in the Groups header add a group (**+**), and move up (▲), move down (▼), rename (✎) or delete (✕) the selected group. On a narrow window the groups move above the entries.
 - To move entries to another group, drag the rows onto a group, choose a group in the Group column, or tick the rows and use **Move selected to...**.
 - Use **Refresh**, **Save**, **New Group**, **Import Into Group**, **Export Group** and **Export All Groups** in the task pane. The Groups header has an export-all button (⤓), and the entries toolbar has **Import** and **Export** buttons for the selected group. Refresh asks before it throws away unsaved changes.
+- **Import Into Group** shows the same preview as the Swing tab:
+
+![The Import into group dialog in the web administrator](docs/images/web-import-into-group.png)
 
 The web part is the `webadmin/` folder inside the extension zip. Web Support serves it from the engine, so there is nothing to install in the web administrator itself. After you install or update the extension, restart OIE and reload the browser.
 
@@ -119,8 +130,8 @@ With the [OIE Community Store](https://github.com/gibson9583/oie-community-store
 
 ### By hand
 
-1. Download `configmapgroups-1.2.0.zip` from the [releases](https://github.com/matthydehoog/config_map_groups/releases). The release notes list its SHA-256.
-2. In the Administrator, go to **Extensions** > **Install Extension** and choose `configmapgroups-1.2.0.zip`.
+1. Download `configmapgroups-1.3.0.zip` from the [releases](https://github.com/matthydehoog/config_map_groups/releases). The release notes list its SHA-256.
+2. In the Administrator, go to **Extensions** > **Install Extension** and choose `configmapgroups-1.3.0.zip`.
 3. Restart the OIE server, then log in to the Administrator again.
 
 The plugin is marked compatible with OIE 4.6.0, 4.6.1, 4.7.0 and 4.7.1 (the `mirthVersion` entry in `plugin.xml`). OIE only loads a plugin whose list contains its exact version, so add other versions there if you need them.
@@ -135,7 +146,7 @@ You need JDK 17 or newer and an installed OIE (the folder that contains `server-
 ./build.sh /opt/oie
 ```
 
-The zip is written to `build/configmapgroups-1.2.0.zip`.
+The zip is written to `build/configmapgroups-1.3.0.zip`.
 
 To sign the jars with your own certificate, pass a PKCS12 keystore. The password is read from the environment, so it stays off the command line:
 
@@ -149,7 +160,7 @@ The alias is `x-connections` (`SIGN_ALIAS` to change it). The build checks the s
 
 1. Set the new version in `plugin.xml` (`pluginVersion`), `webadmin/plugin.json` (`version`), `oie.json` (`version`), `build.sh` (`VERSION`) and the zip name in this README. The build checks that they agree (`.github/scripts/check-versions.sh`).
 2. Merge the pull request.
-3. Push a tag `v<version>` on the merge commit, for example `git tag v1.2.0 && git push origin v1.2.0`.
+3. Push a tag `v<version>` on the merge commit, for example `git tag v1.3.0 && git push origin v1.3.0`.
 
 The `Build` workflow builds and tests every pull request and push to `main` against OIE 4.6.0, unsigned. On a version tag it also builds the zip, signs the server and client jars in the `sign` job, and creates the GitHub release with the zip and its SHA-256. The `sign` job runs in the GitHub environment `release`, which holds the secrets `SIGNING_KEYSTORE_BASE64` (the PKCS12 file in base64) and `SIGNING_STOREPASS`, limited to `v*` tags. Without those secrets the job fails, so every release is signed. The keystore itself is never committed.
 

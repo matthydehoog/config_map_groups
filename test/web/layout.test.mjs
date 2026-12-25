@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
     rowsToPropertiesFile, exportHeader, propsToObject, layoutFromProps, layoutToProps, mapToRows, rowsToMap, validateRows, fingerprint, isValidGroupName,
     parsePropertiesFile, groupFromHeader, GROUP_FILE_MARKER, isGroupFile,
-    readLayoutLenient, layoutFingerprint, changedElsewhereWarning, exportFileName, uniqueFileNames, allGroupFiles, zipFiles
+    readLayoutLenient, layoutFingerprint, changedElsewhereWarning, exportFileName, uniqueFileNames, allGroupFiles, zipFiles, importPlan
 } from '../../web-src/layout.js';
 
 const CP = 'com.mirth.connect.util.ConfigurationProperty';
@@ -88,6 +88,34 @@ assert.equal(file, [
 ].join('\n'));
 assert.match(exportHeader(null, false), /^Ungrouped/);
 assert.match(exportHeader(null, true), /^All configuration map entries/);
+
+// Import preview: the same cases and wording as the Java test (ImportPlan).
+const planRows = [
+    { key: 'same', value: '1', comment: 'c', group: 'A' },
+    { key: 'moves', value: '1', comment: '', group: null },
+    { key: 'value', value: 'old', comment: 'c', group: 'A' },
+    { key: 'comment', value: '1', comment: 'old', group: 'A' },
+    { key: 'both', value: 'old', comment: 'old', group: 'B' },
+    { key: 'blank', value: '', comment: ' ', group: 'A' }
+];
+const plan = importPlan(planRows, [
+    { key: 'same', value: '1', comment: 'c' },
+    { key: 'moves', value: '1', comment: '' },
+    { key: 'value', value: 'new', comment: 'c' },
+    { key: 'comment', value: '1', comment: 'new' },
+    { key: 'both', value: 'new', comment: 'new' },
+    { key: 'blank', value: '', comment: '' },
+    { key: 'added', value: '1', comment: '' }
+], 'A');
+assert.deepEqual(plan.changes.map(c => `${c.key}: ${c.description}`), [
+    'added: New', 'value: Value changed', 'comment: Comment changed', 'both: Value and comment changed, moves from B',
+    'moves: Moves from (Ungrouped)', 'same: No change', 'blank: No change'
+]);
+assert.equal(plan.summary, '1 new, 3 changed, 1 moved, 2 unchanged');
+assert.equal(plan.empty, false);
+const sameOnly = [{ key: 'same', value: '1', comment: 'c' }];
+assert.equal(importPlan(planRows, sameOnly, 'A').empty, true);
+assert.equal(importPlan(planRows, sameOnly, null).summary, '1 moved');
 
 // ---------------------------------------------------------------- render smoke test
 // A stand-in for platform.React: runs the component once with hooks replaced by
