@@ -130,13 +130,13 @@ With the [OIE Community Store](https://github.com/gibson9583/oie-community-store
 
 ### By hand
 
-1. Download `configmapgroups-1.3.0.zip` from the [releases](https://github.com/matthydehoog/config_map_groups/releases). The release notes list its SHA-256.
-2. In the Administrator, go to **Extensions** > **Install Extension** and choose `configmapgroups-1.3.0.zip`.
+1. Download `configmapgroups-1.3.1.zip` from the [releases](https://github.com/matthydehoog/config_map_groups/releases). The release notes list its SHA-256.
+2. In the Administrator, go to **Extensions** > **Install Extension** and choose `configmapgroups-1.3.1.zip`.
 3. Restart the OIE server, then log in to the Administrator again.
 
-The plugin is marked compatible with OIE 4.6.0, 4.6.1, 4.7.0 and 4.7.1 (the `mirthVersion` entry in `plugin.xml`). OIE only loads a plugin whose list contains its exact version, so add other versions there if you need them.
+The plugin is marked compatible with OIE 4.6.0, 4.6.1, 4.7.0 and 4.7.1 (the `mirthVersion` entry in `plugin.xml`). OIE only loads a plugin whose list contains its exact version, so add other versions there if you need them. Version 1.3.0 was tested on OIE 4.6.0 and 4.7.0.
 
-The server and client jars in a release are signed with the X Connections code-signing key, a self-signed certificate with a DigiCert timestamp, the same as the other X Connections plugins. The OIE and BridgeLink launchers don't check signatures. The Mirth Connect Administrator Launcher (MCAL) refuses self-signed jars unless it runs with `-Dallow-self-signed` in its `launcher.vmoptions`. Check a jar by hand with `jarsigner -verify -certs configmapgroups-client.jar`.
+The shared, server and client jars in a release are signed with the X Connections code-signing key, a self-signed certificate with a DigiCert timestamp, the same as the other X Connections plugins. The OIE and BridgeLink launchers don't check signatures. The Mirth Connect Administrator Launcher (MCAL) refuses self-signed jars unless it runs with `-Dallow-self-signed` in its `launcher.vmoptions`. Check a jar by hand with `jarsigner -verify -certs configmapgroups-client.jar`.
 
 ## Build from source
 
@@ -146,7 +146,7 @@ You need JDK 17 or newer and an installed OIE (the folder that contains `server-
 ./build.sh /opt/oie
 ```
 
-The zip is written to `build/configmapgroups-1.3.0.zip`.
+The zip is written to `build/configmapgroups-1.3.1.zip`.
 
 To sign the jars with your own certificate, pass a PKCS12 keystore. The password is read from the environment, so it stays off the command line:
 
@@ -160,9 +160,9 @@ The alias is `x-connections` (`SIGN_ALIAS` to change it). The build checks the s
 
 1. Set the new version in `plugin.xml` (`pluginVersion`), `webadmin/plugin.json` (`version`), `oie.json` (`version`), `build.sh` (`VERSION`) and the zip name in this README. The build checks that they agree (`.github/scripts/check-versions.sh`).
 2. Merge the pull request.
-3. Push a tag `v<version>` on the merge commit, for example `git tag v1.3.0 && git push origin v1.3.0`.
+3. Push a tag `v<version>` on the merge commit, for example `git tag v1.3.1 && git push origin v1.3.1`.
 
-The `Build` workflow builds and tests every pull request and push to `main` against OIE 4.6.0, unsigned. On a version tag it also builds the zip, signs the server and client jars in the `sign` job, and creates the GitHub release with the zip and its SHA-256. The `sign` job runs in the GitHub environment `release`, which holds the secrets `SIGNING_KEYSTORE_BASE64` (the PKCS12 file in base64) and `SIGNING_STOREPASS`, limited to `v*` tags. Without those secrets the job fails, so every release is signed. The keystore itself is never committed.
+The `Build` workflow builds and tests every pull request and push to `main` against OIE 4.6.0, unsigned. On a version tag it also builds the zip, signs the shared, server and client jars in the `sign` job, and creates the GitHub release with the zip and its SHA-256. The `sign` job runs in the GitHub environment `release`, which holds the secrets `SIGNING_KEYSTORE_BASE64` (the PKCS12 file in base64) and `SIGNING_STOREPASS`, limited to `v*` tags. Without those secrets the job fails, so every release is signed. The keystore itself is never committed.
 
 After the release is created, the `catalog` job (`.github/workflows/catalog-pr.yml`) files the Community Store entry: it reads `oie.json` at the tag, computes the zip's SHA-256, pushes a branch `configmapgroups-<version>` to the fork `matthydehoog/oie-community-catalog` and opens a pull request on [gibson9583/oie-community-catalog](https://github.com/gibson9583/oie-community-catalog). It needs the repository secret `CATALOG_TOKEN`, a classic personal access token with the `public_repo` scope; without it the job is skipped with a notice. A release that is published by hand starts the same workflow, and it can also be run by hand for an existing tag.
 
@@ -175,7 +175,7 @@ node tools/build-web.mjs
 To run the checks:
 
 ```
-./test.sh /opt/oie                  # stored group layout (Java)
+./test.sh /opt/oie                  # group layout, group files and import preview (Java)
 node test/web/layout.test.mjs       # web tab helpers and a render check
 ```
 
