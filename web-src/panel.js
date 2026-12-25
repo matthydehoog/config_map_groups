@@ -492,9 +492,9 @@ export function register(platform) {
         const groupIndex = groups.indexOf(selectedGroup);
         const toolButton = (title, label, onClick, enabled, extra = {}) => h('button', {
             className: 'btn' + (extra.danger ? ' btn-danger' : ''), title, disabled: !enabled, onClick,
-            style: { padding: '0 6px', minWidth: 24 }
+            style: { padding: '0 2px', minWidth: 22, justifyContent: 'center' }
         }, label);
-        const groupTools = h('span', { className: 'panel-tools' },
+        const groupTools = h('span', { className: 'panel-tools', style: { gap: 3 } },
             toolButton('New group', '+', newGroup, canEdit),
             toolButton('Move the selected group up', '▲', () => moveGroup(selectedGroup, -1), canEdit && groupSelected && groupIndex > 0),
             toolButton('Move the selected group down', '▼', () => moveGroup(selectedGroup, 1), canEdit && groupSelected && groupIndex < groups.length - 1),
@@ -509,7 +509,8 @@ export function register(platform) {
                 position: 'sticky', top: 0, maxHeight: 'calc(100vh - 140px)'
             }
         },
-            h('div', { className: 'panel-header' }, 'Groups', groupTools),
+            // Six buttons just fit next to the title in the 240px sidebar; if a font is wider, they wrap.
+            h('div', { className: 'panel-header', style: { flexWrap: 'wrap' } }, 'Groups', groupTools),
             h('div', { className: 'panel-body', style: { flex: 1, minHeight: 0, overflow: 'auto', padding: 6 } },
                 h('ul', { style: { listStyle: 'none', margin: 0, padding: 0 } },
                     groupItem(ALL, 'All entries', false),
