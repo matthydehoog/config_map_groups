@@ -1,9 +1,11 @@
 package io.github.matthydehoog.configmapgroups;
 
 import java.util.Map;
+import java.util.Set;
 
 import javax.ws.rs.Consumes;
 import javax.ws.rs.GET;
+import javax.ws.rs.POST;
 import javax.ws.rs.Path;
 import javax.ws.rs.Produces;
 import javax.ws.rs.core.MediaType;
@@ -11,6 +13,7 @@ import javax.ws.rs.core.MediaType;
 import com.mirth.connect.client.core.ClientException;
 import com.mirth.connect.client.core.api.BaseServletInterface;
 import com.mirth.connect.client.core.api.MirthOperation;
+import com.mirth.connect.client.core.api.Param;
 import com.mirth.connect.util.ConfigurationProperty;
 
 /**
@@ -31,9 +34,25 @@ public interface ConfigMapGroupsServletInterface extends BaseServletInterface {
 
     public static final String PERMISSION_VIEW = "View Config Map Groups";
     public static final String PERMISSION_SAVE = "Save Config Map Groups";
+    public static final String PERMISSION_USAGE = "View Config Map Usage";
 
     @GET
     @Path("/configurationMap")
     @MirthOperation(name = "getConfigMapGroupsConfigurationMap", display = "Get configuration map entries (Config Map Groups)", permission = PERMISSION_VIEW)
     public Map<String, ConfigurationProperty> getConfigurationMap() throws ClientException;
+
+    /**
+     * Finds where configuration map keys are used: channels, code templates, global scripts,
+     * alerts and the server's mail settings. Channels the user may not see are left out.
+     *
+     * It has its own permission, because the answer shows lines of code from those places. It is a
+     * POST so that any number of keys fits. Returns JSON: "usages" and "unresolved" (lookups whose
+     * key is only known at run time) as lists of {key, type, name, enabled, location, reference,
+     * otherMaps, line, text}, "notRead" (channels that could not be searched) and "hiddenChannels".
+     */
+    @POST
+    @Path("/usages")
+    @Produces(MediaType.TEXT_PLAIN)
+    @MirthOperation(name = "findConfigMapGroupsUsages", display = "Find where configuration map entries are used", permission = PERMISSION_USAGE)
+    public String findUsages(@Param("keys") Set<String> keys) throws ClientException;
 }

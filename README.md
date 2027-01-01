@@ -19,6 +19,7 @@ Groups only change how keys are shown. Keys stay flat, so `$cfg('key')`, `config
 - Move entries by dragging them onto a group, by picking a group in the **Group** column, or with **Move...**.
 - **All entries** shows every key. **(Ungrouped)** shows keys that are not in a group yet, such as keys added in the built-in Configuration Map tab.
 - Filter by key or comment, and show or hide values. Values are edited the same way as in the built-in tab.
+- **Where used** shows the channels, scripts, code templates and alerts that use an entry, see [Where an entry is used](#where-an-entry-is-used).
 - Export one group to a `.cmgroup` file, or every group to its own file at once, and import a file into one group, without touching the rest of the map. A preview shows what an import will add or change before you apply it.
 - Works with the [Role-Based Access Control](https://github.com/diridium-com/role-based-access-control) plugin, which can also hide the built-in Configuration Map tab so only Config Map Groups is left.
 - Works with the configuration map stored in a file or in the database.
@@ -33,6 +34,27 @@ Select a group on the left to see only its entries. With **Show values** off, va
 - **Import...**, **Export...** and **Export All...** are under the group list (see below).
 - To move entries to another group, drag them onto a group, pick a group in the **Group** column, or select entries and click **Move...**.
 - Nothing is stored until you click **Save**.
+
+## Where an entry is used
+
+Select one or more entries and click **Where used...** (or **Where Used** in the task pane). In the web administrator, tick the entries first. The dialog lists every place that uses them, with the location, the line number and the line itself:
+
+![The Where Used dialog, listing the channels, scripts, code templates and alerts that use an entry](docs/images/swing-where-used.png)
+
+If you select several entries, entries that were not found anywhere are listed too, marked **Not found**.
+
+It searches what is saved on the server, deployed or not:
+
+- Channels: connector settings, filters, transformers, response transformers, the deploy, undeploy, preprocessor and postprocessor scripts, and the channel settings such as an attachment script. Disabled parts are marked **(disabled)**.
+- Code templates and global scripts.
+- Alerts, and the mail settings under Settings > Server.
+
+It finds `$cfg('key')`, `configurationMap.get('key')`, `$('key')`, `${key}`, `$key` and `${maps.get('key')}`. Before you remove an entry because it was not found, keep in mind:
+
+- A key that is put together while a script runs, such as `$cfg('site_' + name)`, can't be matched to an entry. The dialog lists those `$cfg` and `configurationMap` lookups separately. A `$(name)` lookup with a variable is not listed.
+- `${key}` and `$('key')` also read other maps, such as the channel map. A place that uses them can mean a variable with the same name.
+- Code in comments counts as a use.
+- Scripts in files outside OIE, settings of other extensions, and entries used by other programs are not searched.
 
 ## Export and import a group
 
@@ -81,12 +103,13 @@ The web part is the `webadmin/` folder inside the extension zip. Web Support ser
 
 ## Role-Based Access Control
 
-With the [Role-Based Access Control](https://github.com/diridium-com/role-based-access-control) plugin installed, the role editor shows a **Configuration Map Groups** section with two permissions:
+With the [Role-Based Access Control](https://github.com/diridium-com/role-based-access-control) plugin installed, the role editor shows a **Configuration Map Groups** section. The picture shows the first two of its three permissions:
 
 ![The Configuration Map Groups section in the role editor](docs/images/rbac-role-editor.png)
 
 - **View Config Map Groups**: shows the Config Map Groups tab with its entries, its Refresh task, Export Group and Export All Groups.
 - **Save Config Map Groups**: New, Rename, Delete and reorder groups, move entries between groups, Import into Group, and Save.
+- **View Config Map Usage** (new in 1.4.0): Where Used. It is separate because the dialog shows lines from channels, code templates, global scripts, alerts and mail settings. Roles made before 1.4.0 don't have it, so tick it for the roles that may see those lines. Channels that a role may not see are left out, and the dialog says so.
 
 The tab reads the configuration map through the plugin's own API call, so View Config Map Groups is enough to see the entries. It doesn't need the engine's **View Configuration Map**. Adding, editing, removing or importing entries does need the engine's **Edit Configuration Map**. A role with Save Config Map Groups but without Edit Configuration Map can still organise groups: a save that only changes groups doesn't send the map. Without Save Config Map Groups, the tab is read-only in both the Swing and the web administrator. The server enforces the same permissions. The permissions are registered when the engine starts, so restart it after installing or updating this plugin.
 
@@ -130,8 +153,8 @@ With the [OIE Community Store](https://github.com/gibson9583/oie-community-store
 
 ### By hand
 
-1. Download `configmapgroups-1.3.0.zip` from the [releases](https://github.com/matthydehoog/config_map_groups/releases). The release notes list its SHA-256.
-2. In the Administrator, go to **Extensions** > **Install Extension** and choose `configmapgroups-1.3.0.zip`.
+1. Download `configmapgroups-1.4.0.zip` from the [releases](https://github.com/matthydehoog/config_map_groups/releases). The release notes list its SHA-256.
+2. In the Administrator, go to **Extensions** > **Install Extension** and choose `configmapgroups-1.4.0.zip`.
 3. Restart the OIE server, then log in to the Administrator again.
 
 The plugin is marked compatible with OIE 4.6.0, 4.6.1, 4.7.0 and 4.7.1 (the `mirthVersion` entry in `plugin.xml`). OIE only loads a plugin whose list contains its exact version, so add other versions there if you need them.
@@ -146,7 +169,7 @@ You need JDK 17 or newer and an installed OIE (the folder that contains `server-
 ./build.sh /opt/oie
 ```
 
-The zip is written to `build/configmapgroups-1.3.0.zip`.
+The zip is written to `build/configmapgroups-1.4.0.zip`.
 
 To sign the jars with your own certificate, pass a PKCS12 keystore. The password is read from the environment, so it stays off the command line:
 
@@ -160,7 +183,7 @@ The alias is `x-connections` (`SIGN_ALIAS` to change it). The build checks the s
 
 1. Set the new version in `plugin.xml` (`pluginVersion`), `webadmin/plugin.json` (`version`), `oie.json` (`version`), `build.sh` (`VERSION`) and the zip name in this README. The build checks that they agree (`.github/scripts/check-versions.sh`).
 2. Merge the pull request.
-3. Push a tag `v<version>` on the merge commit, for example `git tag v1.3.0 && git push origin v1.3.0`.
+3. Push a tag `v<version>` on the merge commit, for example `git tag v1.4.0 && git push origin v1.4.0`.
 
 The `Build` workflow builds and tests every pull request and push to `main` against OIE 4.6.0, unsigned. On a version tag it also builds the zip, signs the server and client jars in the `sign` job, and creates the GitHub release with the zip and its SHA-256. The `sign` job runs in the GitHub environment `release`, which holds the secrets `SIGNING_KEYSTORE_BASE64` (the PKCS12 file in base64) and `SIGNING_STOREPASS`, limited to `v*` tags. Without those secrets the job fails, so every release is signed. The keystore itself is never committed.
 

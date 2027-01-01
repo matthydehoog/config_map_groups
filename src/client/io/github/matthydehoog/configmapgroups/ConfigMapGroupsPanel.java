@@ -96,6 +96,7 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
     private JTextField filterField;
     private JCheckBox showValuesCheckbox;
     private JComboBox<String> groupComboBox;
+    private JButton usagesButton;
     private boolean updatingGroupList;
 
     /** Controls that change groups or move entries between them; need Save Config Map Groups. */
@@ -117,6 +118,7 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
         addTask("doRenameGroup", "Rename Group", "Rename the selected group.", "", icon("images/application_form_edit.png"));
         addTask("doDeleteGroup", "Delete Group", "Delete the selected group. Its entries are kept and become ungrouped.", "", icon("images/delete.png"));
         addTask("doMoveEntries", "Move Entries", "Move the selected entries to another group.", "", icon("images/table_edit.png"));
+        addTask("doShowUsages", UsagePanel.TITLE, "Show the channels, scripts, code templates and alerts that use the selected entries.", "", icon("images/folder_explore.png"));
         addTask("doExportGroup", "Export Group", "Export the entries of the selected group to a .cmgroup file.", "", icon("images/report_go.png"));
         addTask("doExportAllGroups", "Export All Groups", "Export every group to its own .cmgroup file in a folder, plus one for the ungrouped entries.", "", icon("images/report_go.png"));
         int last = addTask("doImportIntoGroup", "Import into Group", "Add or update entries from a .cmgroup or .properties file in one group. Other entries are not changed.", "", icon("images/report_disk.png"));
@@ -141,6 +143,7 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
         for (JComponent control : entryEditControls) {
             control.setEnabled(canEditEntries);
         }
+        usagesButton.setEnabled(authorization.checkTask(getTaskPane().getName(), "doShowUsages"));
         table.setDragEnabled(canEdit);
     }
 
@@ -468,6 +471,40 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
             return;
         }
         moveRows(selected, UNGROUPED_LABEL.equals(choice) ? null : (String) choice);
+    }
+
+    /** Shows where the selected entries are used. The server does the search, in what is saved there. */
+    public void doShowUsages() {
+        stopEditing();
+        final Set<String> keys = new java.util.LinkedHashSet<String>();
+        for (Row row : selectedRows()) {
+            if (!row.key.isBlank()) {
+                keys.add(row.key);
+            }
+        }
+        if (keys.isEmpty()) {
+            getFrame().alertInformation(this, "Select one or more entries to see where they are used.");
+            return;
+        }
+
+        final String workingId = getFrame().startWorking("Searching where entries are used...");
+        SwingWorker<UsageReport, Void> worker = new SwingWorker<UsageReport, Void>() {
+            @Override
+            public UsageReport doInBackground() throws Exception {
+                return new UsageReport(keys, getFrame().mirthClient.getServlet(ConfigMapGroupsServletInterface.class).findUsages(keys));
+            }
+
+            @Override
+            public void done() {
+                getFrame().stopWorking(workingId);
+                try {
+                    new UsagePanel(get()).showDialog(getFrame());
+                } catch (Exception e) {
+                    getFrame().alertThrowable(getFrame(), e.getCause() == null ? e : e.getCause());
+                }
+            }
+        };
+        worker.execute();
     }
 
     /**
@@ -1041,6 +1078,9 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
         removeButton.addActionListener(e -> removeEntries());
         JButton moveButton = new JButton("Move...");
         moveButton.addActionListener(e -> doMoveEntries());
+        usagesButton = new JButton("Where used...");
+        usagesButton.setToolTipText("Show the channels, scripts, code templates and alerts that use the selected entries.");
+        usagesButton.addActionListener(e -> doShowUsages());
         entryEditControls.add(addButton);
         entryEditControls.add(removeButton);
         editControls.add(moveButton);
@@ -1052,9 +1092,10 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
         entryPanel.add(filterField, "growx");
         entryPanel.add(showValuesCheckbox, "wrap");
         entryPanel.add(new JScrollPane(table), "span 2, grow, h 60:120:");
-        entryPanel.add(addButton, "flowy, split 3, growx, aligny top");
+        entryPanel.add(addButton, "flowy, split 4, growx, aligny top");
         entryPanel.add(removeButton, "growx");
         entryPanel.add(moveButton, "growx");
+        entryPanel.add(usagesButton, "growx");
 
         JSplitPane splitPane = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, groupPanel, entryPanel);
         splitPane.setBorder(null);
