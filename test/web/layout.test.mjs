@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
     rowsToPropertiesFile, exportHeader, propsToObject, layoutFromProps, layoutToProps, mapToRows, rowsToMap, validateRows, fingerprint, isValidGroupName,
     parsePropertiesFile, groupFromHeader, GROUP_FILE_MARKER, isGroupFile,
-    readLayoutLenient, layoutFingerprint, changedElsewhereWarning, exportFileName, uniqueFileNames, allGroupFiles, zipFiles, importPlan
+    readLayoutLenient, layoutFingerprint, changedElsewhereWarning, exportFileName, uniqueFileNames, allGroupFiles, zipFiles, importPlan, usageReport
 } from '../../web-src/layout.js';
 
 const CP = 'com.mirth.connect.util.ConfigurationProperty';
@@ -231,6 +231,29 @@ assert.ok(texts(registered.component(ctx)).includes('Loading…'));
     assert.deepEqual(parsePropertiesFile('\uFEFF#c\r\na = b\r\n').rows, [{ key: 'a', value: 'b', comment: 'c' }]);
     assert.equal(groupFromHeader('All configuration map entries'), null);
     assert.equal(groupFromHeader(null), null);
+}
+
+// ---- where used: the same cases and wording as the Java test (UsageReport)
+{
+    const use = (key, more) => ({ key, type: 'Channel', name: 'ADT', enabled: true, location: 'Source', line: 0, text: '${' + key + '}', otherMaps: false, ...more });
+    const report = usageReport(['b', 'a'], JSON.stringify({
+        usages: [use('a', { line: 3 }), use('a', { enabled: false, otherMaps: true }), use('a', { location: '', line: 2 })],
+        unresolved: [use(undefined, { text: '$cfg(name)' })], hiddenChannels: true, notRead: ['X']
+    }));
+    assert.equal(report.summary, '1 of 2 entries are used, in 3 places.');
+    assert.deepEqual(report.rows.map(r => `${r.key}|${r.type}|${r.location}`), ['a|Channel|Source, line 3', 'a|Channel|Source (disabled)', 'a|Channel|Line 2', 'b|Not found|']);
+    assert.equal(report.unresolved.length, 1);
+    assert.equal(report.otherMaps, true);
+    assert.equal(report.warnings.length, 2);
+    assert.equal(usageReport(['b'], {}).summary, '"b" was not found anywhere.');
+    assert.equal(usageReport(['b', 'c'], {}).summary, 'None of the 2 entries were found.');
+    const mixed = usageReport(['a'], { usages: [use('a', { line: 4, through: 'isOn' }), use('a', { pattern: 'a*' })] });
+    assert.equal(mixed.summary, '"a" is used in 1 place, and possibly in 1 more.');
+    assert.deepEqual(mixed.rows.map(r => r.location), ['Source, line 4, through isOn()', 'Source (possible: a*)']);
+    assert.equal(mixed.possible, true);
+    assert.equal(usageReport(['a'], { usages: [use('a', { pattern: 'a*' })] }).summary, '"a" is possibly used in 1 place.');
+    assert.equal(usageReport(['a', 'b'], { usages: [use('a', { pattern: 'a*' })] }).summary, '1 of 2 entries are used, in 1 place (1 possible).');
+    assert.equal(usageReport(['a'], { usages: [use('a')] }).summary, '"a" is used in 1 place.');
 }
 
 // ---- layout change detection

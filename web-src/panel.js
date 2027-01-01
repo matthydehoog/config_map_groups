@@ -10,7 +10,7 @@ import {
     mapToRows, rowsToMap, validateRows, fingerprint, isValidGroupName,
     rowsToPropertiesFile, exportHeader, parsePropertiesFile, groupFromHeader, GROUP_FILE_EXTENSION,
     readLayoutLenient, layoutFingerprint, changedElsewhereWarning, exportFileName, allGroupFiles, zipFiles,
-    importPlan
+    importPlan, usageReport, USAGE_OTHER_MAPS, USAGE_UNRESOLVED, USAGE_POSSIBLE, USAGE_SEARCHED
 } from './layout.js';
 
 const TAB_LABEL = 'Config Map Groups';
@@ -41,6 +41,7 @@ export function register(platform) {
 
     const allowed = (group, task) => (typeof platform.checkTask === 'function' ? platform.checkTask(group, task) !== false : true);
     const mayEdit = () => allowed(TASK_GROUP, 'doSave');
+    const mayShowUsages = () => allowed(TASK_GROUP, 'doShowUsages');
     const mayEditEntries = () => mayEdit() && allowed('settings_Configuration Map', 'doSave');
 
     // The Import into Group dialog: pick a group, and see what the import would do to each
@@ -100,6 +101,36 @@ export function register(platform) {
         });
     }
 
+    // The Where used dialog: every place that uses the chosen entries.
+    function usageDialog(keys, report) {
+        const ui = platform.ui;
+        const el = ui.h;
+        const showKey = keys.length > 1;
+        const cell = (text, mono) => el('td', {
+            title: text,
+            style: { whiteSpace: 'normal', overflowWrap: 'break-word', minWidth: '70px', maxWidth: '300px', verticalAlign: 'top', ...(mono ? { fontFamily: 'monospace' } : {}) }
+        }, text);
+        const table = (rows, withKey) => el('div', { style: { overflow: 'auto', maxHeight: '40vh' } },
+            el('table', { class: 'dt' },
+                el('thead', null, el('tr', null, [...(withKey ? ['Key'] : []), 'Type', 'Name', 'Location', 'Line'].map(t => el('th', null, t)))),
+                el('tbody', null, rows.map(r => el('tr', null, [...(withKey ? [cell(r.key)] : []), cell(r.type), cell(r.name), cell(r.location), cell(r.text, true)])))));
+        const line = (text, style = {}) => el('div', { style: { margin: '6px 0', overflowWrap: 'anywhere', ...style } }, text);
+        ui.modal({
+            title: 'Where used',
+            size: 'wide',
+            body: el('div', null, [
+                line(report.summary, { fontWeight: '600' }),
+                ...report.warnings.map(w => line(w)),
+                ...(report.rows.length ? [table(report.rows, showKey)] : []),
+                ...(report.possible ? [line(USAGE_POSSIBLE)] : []),
+                ...(report.otherMaps ? [line(USAGE_OTHER_MAPS)] : []),
+                ...(report.unresolved.length ? [line(USAGE_UNRESOLVED, { marginTop: '16px' }), table(report.unresolved, false)] : []),
+                line(USAGE_SEARCHED, { marginTop: '12px' })
+            ]),
+            buttons: [{ label: 'Close', primary: true }]
+        });
+    }
+
     function ConfigMapGroupsPanel({ setTasks, setSave, markDirty, markClean }) {
         const [rows, setRows] = useState([]);
         const [groups, setGroups] = useState([]);
@@ -112,6 +143,7 @@ export function register(platform) {
         const [busy, setBusy] = useState(false);
         const canEdit = mayEdit();
         const canEditEntries = mayEditEntries();
+        const canShowUsages = mayShowUsages();
         const [dropTarget, setDropTarget] = useState(null);
         const loadedRef = useRef('');
         const loadedLayoutRef = useRef('');
@@ -121,6 +153,8 @@ export function register(platform) {
         showValuesRef.current = showValues;
         const stateRef = useRef({ rows, groups });
         stateRef.current = { rows, groups };
+        const checkedRef = useRef(checked);
+        checkedRef.current = checked;
         const mounted = useRef(true);
         useEffect(() => () => { mounted.current = false; }, []);
 
@@ -225,6 +259,7 @@ export function register(platform) {
                 taskButton('Refresh', 'refresh', () => refresh(), { group: TASK_GROUP, task: 'doRefresh', disabled: busy }),
                 taskButton('Save', 'save', () => save(), { group: TASK_GROUP, task: 'doSave', primary: true, disabled: busy || phase !== 'ready' }),
                 taskButton('New Group', 'plus', () => newGroup(), { group: TASK_GROUP, task: 'doNewGroup', disabled: phase !== 'ready' || !canEdit }),
+                taskButton('Where Used', 'search', () => showUsages(), { group: TASK_GROUP, task: 'doShowUsages', disabled: busy || phase !== 'ready' }),
                 taskButton('Import Into Group', 'import', () => importIntoGroup(selectedRef.current), { group: TASK_GROUP, task: 'doImportIntoGroup', disabled: phase !== 'ready' || !canEditEntries }),
                 taskButton('Export Group', 'export', () => exportGroup(selectedRef.current), { group: TASK_GROUP, task: 'doExportGroup', disabled: phase !== 'ready' }),
                 taskButton('Export All Groups', 'export', () => exportAllGroups(), { group: TASK_GROUP, task: 'doExportAllGroups', disabled: phase !== 'ready' })
@@ -276,6 +311,21 @@ export function register(platform) {
             setRows(rs => rs.map(r => (r.group === name ? { ...r, group: null } : r)));
             setSelectedGroup(NONE);
             dirty();
+        }
+
+        // Shows where the ticked entries are used. The server searches what is saved there.
+        async function showUsages() {
+            const keys = [...new Set(stateRef.current.rows.filter(r => checkedRef.current.has(r._id) && r.key.trim() !== '').map(r => r.key))];
+            if (!keys.length) { toast('Tick one or more entries to see where they are used.', 'warn'); return; }
+            setBusy(true);
+            try {
+                const raw = await api.post('/extensions/configmapgroups/usages', { string: keys }, { wrapKey: 'set', accept: 'text/plain' });
+                if (mounted.current) usageDialog(keys, usageReport(keys, raw));
+            } catch (e) {
+                toast(`Could not search where the entries are used: ${e.message || e}`, 'error');
+            } finally {
+                if (mounted.current) setBusy(false);
+            }
         }
 
         // Exports what the tab shows (unsaved edits included) for one group, the
@@ -563,6 +613,7 @@ export function register(platform) {
                         h('input', { type: 'checkbox', checked: showValues, onChange: e => setShowValues(e.target.checked) }), 'Show values'),
                     h('button', { className: 'btn', onClick: addEntry, disabled: !canEditEntries }, '+ Add'),
                     h('button', { className: 'btn', onClick: removeChecked, disabled: !checked.size || !canEditEntries }, 'Remove'),
+                    h('button', { className: 'btn', title: 'Show the channels, scripts, code templates and alerts that use the ticked entries', onClick: showUsages, disabled: !checked.size || busy || !canShowUsages }, 'Where used'),
                     h('button', { className: 'btn', title: 'Import a .cmgroup or .properties file into this group', disabled: !canEditEntries, onClick: () => importIntoGroup(selectedGroup) }, 'Import'),
                     h('button', { className: 'btn', title: 'Export the entries shown in this group to a .cmgroup file', onClick: () => exportGroup(selectedGroup) }, 'Export'),
                     moveSelect),

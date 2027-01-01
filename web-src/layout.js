@@ -471,3 +471,50 @@ export function importPlan(rows, incoming, target) {
         empty: counts.unchanged === changes.length
     };
 }
+
+export const USAGE_OTHER_MAPS = "${key} and $('key') also read other maps, such as the channel map. A variable with the same name there is used first.";
+export const USAGE_UNRESOLVED = 'Check these yourself: they get the key from other data, such as a message, so they could read any entry.';
+export const USAGE_POSSIBLE = "Possible: the script has only a part of the key, such as site_* for $cfg('site_' + name).";
+export const USAGE_SEARCHED = 'Searched: saved channels, code templates, global scripts, alerts and mail settings. Scripts in files outside OIE are not searched.';
+
+/**
+ * Turns the server's answer to "where are these keys used" into what the Where used dialog
+ * shows. The same rules and wording as the Swing tab (UsageReport.java).
+ * Returns { summary, warnings, rows, unresolved, possible, otherMaps }; each row is { key, type, name, location, text }.
+ */
+export function usageReport(keys, raw) {
+    const data = (typeof raw === 'string' ? JSON.parse(raw) : raw) || {};
+    const row = u => {
+        let location = u.location || '';
+        if (u.line > 0) location += `${location ? ', line ' : 'Line '}${u.line}`;
+        if (u.through) location += `, through ${u.through}()`;
+        if (u.pattern) location += location ? ` (possible: ${u.pattern})` : `Possible: ${u.pattern}`;
+        if (u.enabled === false) location += location ? ' (disabled)' : 'Disabled';
+        return { key: u.key, type: u.type, name: u.name, location, text: u.text };
+    };
+    const found = data.usages || [];
+    const usages = keys.flatMap(k => found.filter(u => u.key === k));
+    const unused = keys.filter(k => !found.some(u => u.key === k));
+    const places = n => (n === 1 ? '1 place' : `${n} places`);
+    const possible = usages.filter(u => u.pattern).length;
+    const certain = usages.length - possible;
+    const warnings = [];
+    if (data.hiddenChannels) warnings.push("Your role can't see every channel, so there can be more places.");
+    if (data.notRead && data.notRead.length) warnings.push(`These channels could not be searched: ${data.notRead.join(', ')}.`);
+    let summary;
+    if (keys.length === 1) {
+        if (!usages.length) summary = `"${keys[0]}" was not found anywhere.`;
+        else if (!certain) summary = `"${keys[0]}" is possibly used in ${places(possible)}.`;
+        else summary = `"${keys[0]}" is used in ${places(certain)}${possible ? `, and possibly in ${possible} more` : ''}.`;
+    }
+    else if (unused.length === keys.length) summary = `None of the ${keys.length} entries were found.`;
+    else summary = `${keys.length - unused.length} of ${keys.length} entries are used, in ${places(usages.length)}${possible ? ` (${possible} possible)` : ''}.`;
+    return {
+        summary,
+        warnings,
+        rows: [...usages.map(row), ...(keys.length > 1 ? unused.map(key => ({ key, type: 'Not found', name: '', location: '', text: '' })) : [])],
+        unresolved: (data.unresolved || []).map(row),
+        possible: possible > 0,
+        otherMaps: usages.some(u => u.otherMaps)
+    };
+}
