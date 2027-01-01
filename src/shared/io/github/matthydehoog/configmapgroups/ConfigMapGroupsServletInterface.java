@@ -47,8 +47,9 @@ public interface ConfigMapGroupsServletInterface extends BaseServletInterface {
      *
      * It has its own permission, because the answer shows lines of code from those places. It is a
      * POST so that any number of keys fits. Returns JSON: "usages" and "unresolved" (lookups whose
-     * key is only known at run time) as lists of {key, type, name, enabled, location, reference,
-     * otherMaps, line, text}, "notRead" (channels that could not be searched) and "hiddenChannels".
+     * key could not be worked out) as lists of {key, type, name, enabled, location, reference,
+     * otherMaps, pattern, through, line, text}; "pattern" (such as site_*) is there when only a part
+     * of the key is known, "through" when a function is called with the key, "notRead" (channels that could not be searched) and "hiddenChannels".
      */
     @POST
     @Path("/usages")

@@ -39,6 +39,9 @@ class UsagePanel extends JPanel {
         if (!rows.isEmpty()) {
             add(table(showKey, rows), "grow, push, w 300:950:, h 80:260:, gaptop 4, wrap");
         }
+        if (report.hasPossible()) {
+            add(label(UsageReport.POSSIBLE), "wmin 0, wrap");
+        }
         if (report.readsOtherMaps()) {
             add(label(UsageReport.OTHER_MAPS), "wmin 0, wrap");
         }

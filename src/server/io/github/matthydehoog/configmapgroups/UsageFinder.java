@@ -2,7 +2,9 @@ package io.github.matthydehoog.configmapgroups;
 
 import java.io.StringReader;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -45,10 +47,11 @@ final class UsageFinder {
             "undeployScript", "Undeploy script");
 
     private final Set<String> keys;
+    private final List<Source> sources = new ArrayList<Source>();
 
     /** One entry per place that uses a key, as it is sent to the client. */
     final List<Map<String, Object>> usages = new ArrayList<Map<String, Object>>();
-    /** Lookups whose key is only known when the script runs. */
+    /** Lookups whose key could not be worked out. */
     final List<Map<String, Object>> unresolved = new ArrayList<Map<String, Object>>();
 
     UsageFinder(Set<String> keys) {
@@ -166,32 +169,126 @@ final class UsageFinder {
         text(new Place(SERVER_SETTING, name, true), name, value);
     }
 
+    /** A piece of text to search. */
+    private static final class Source {
+        final Place place;
+        final String field;
+        final Script script;
+
+        Source(Place place, String field, Script script) {
+            this.place = place;
+            this.field = field;
+            this.script = script;
+        }
+    }
+
     private void text(Place place, String field, String text) {
-        // containsKey('a') followed by get('a') on the same line is one place, not two.
-        Set<String> seen = new HashSet<String>();
-        for (ReferenceScanner.Reference reference : ReferenceScanner.scan(text)) {
-            if (reference.key != null && !keys.contains(reference.key)) {
-                continue;
+        if (text != null && !text.isBlank()) {
+            sources.add(new Source(place, field, new Script(text)));
+        }
+    }
+
+    /** Searches everything that was added. Call it once, after adding everything: helper functions are followed between scripts. */
+    void finish() {
+        Map<Script, Integer> order = new IdentityHashMap<Script, Integer>();
+        List<Script> scripts = new ArrayList<Script>();
+        List<Script> shared = new ArrayList<Script>();
+        for (Source source : sources) {
+            order.put(source.script, scripts.size());
+            scripts.add(source.script);
+            if (source.place.type.equals(CODE_TEMPLATE)) {
+                shared.add(source.script);
             }
-            int lineStart = text.lastIndexOf('\n', reference.start - 1) + 1;
-            if (!seen.add(lineStart + " " + (reference.key == null ? "" : "=" + reference.key))) {
+        }
+        KeyResolver resolver = new KeyResolver(scripts, shared);
+
+        List<Found> found = new ArrayList<Found>();
+        for (int i = 0; i < sources.size(); i++) {
+            Script script = sources.get(i).script;
+            for (ReferenceScanner.Reference reference : ReferenceScanner.scan(script.text)) {
+                if (reference.key != null) {
+                    if (keys.contains(reference.key)) {
+                        found.add(new Found(i, reference.start, lineStart(script, reference.start), reference.key, null, null, reference));
+                    }
+                    continue;
+                }
+                if (script.isComment(reference.start)) {
+                    continue;
+                }
+                for (KeyResolver.Match match : resolver.resolve(script, reference.start, reference.argument)) {
+                    int source = order.get(match.script);
+                    if (match.isUnknown()) {
+                        // $(name) is mostly used for the other maps.
+                        if (!reference.otherMaps) {
+                            found.add(new Found(source, match.position, lineStart(match.script, match.position), null, null, match.through, reference));
+                        }
+                        continue;
+                    }
+                    for (String key : keys) {
+                        if (match.matches(key)) {
+                            found.add(new Found(source, match.position, lineStart(match.script, match.position), key, match.isExact() ? null : match.pattern(), match.through, reference));
+                        }
+                    }
+                }
+            }
+        }
+
+        // A certain use before a possible one on the same line, so that the certain one is kept.
+        found.sort(Comparator.<Found>comparingInt(f -> f.source).thenComparingInt(f -> f.lineStart).thenComparing(f -> f.pattern != null).thenComparingInt(f -> f.position));
+        Set<String> seen = new HashSet<String>();
+        for (Found f : found) {
+            Source source = sources.get(f.source);
+            String text = source.script.text;
+            // containsKey('a') followed by get('a') on the same line is one place, not two.
+            if (!seen.add(f.source + " " + f.lineStart + " " + (f.key == null ? "" : "=" + f.key))) {
                 continue;
             }
             Map<String, Object> usage = new LinkedHashMap<String, Object>();
-            if (reference.key != null) {
-                usage.put("key", reference.key);
+            if (f.key != null) {
+                usage.put("key", f.key);
             }
-            usage.put("type", place.type);
-            usage.put("name", place.name);
-            usage.put("enabled", place.enabled);
-            usage.put("location", place.location);
-            usage.put("reference", reference.text);
-            usage.put("otherMaps", reference.otherMaps);
-            boolean multiLine = text.strip().indexOf('\n') >= 0;
-            usage.put("line", multiLine ? lineNumber(text, reference.start) : 0);
+            usage.put("type", source.place.type);
+            usage.put("name", source.place.name);
+            usage.put("enabled", source.place.enabled);
+            usage.put("location", source.place.location);
+            usage.put("reference", f.reference.text);
+            usage.put("otherMaps", f.reference.otherMaps);
+            if (f.pattern != null) {
+                usage.put("pattern", f.pattern);
+            }
+            if (f.through != null) {
+                usage.put("through", f.through);
+            }
+            usage.put("line", text.strip().indexOf('\n') >= 0 ? lineNumber(text, f.position) : 0);
             // A password setting can hold more than the reference; don't send the rest of it.
-            usage.put("text", isSecret(field) ? reference.text : line(text, reference.start));
-            (reference.key == null ? unresolved : usages).add(usage);
+            usage.put("text", isSecret(source.field) ? f.reference.text : line(text, f.position));
+            (f.key == null ? unresolved : usages).add(usage);
+        }
+    }
+
+    private static int lineStart(Script script, int position) {
+        return script.text.lastIndexOf('\n', position - 1) + 1;
+    }
+
+    /** One use of a key, or a lookup that could not be worked out (the key is null). */
+    private static final class Found {
+        final int source;
+        final int position;
+        final int lineStart;
+        final String key;
+        /** Such as site_* when only a part of the key is known, otherwise null. */
+        final String pattern;
+        final String through;
+        final ReferenceScanner.Reference reference;
+
+        Found(int source, int position, int lineStart, String key, String pattern, String through, ReferenceScanner.Reference reference) {
+            this.source = source;
+            this.position = position;
+            this.lineStart = lineStart;
+            this.key = key;
+            this.pattern = pattern;
+            this.through = through;
+            this.reference = reference;
         }
     }
 

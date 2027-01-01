@@ -93,6 +93,7 @@ public class ConfigMapGroupsServlet extends MirthServlet implements ConfigMapGro
             finder.serverSetting("SMTP username", settings.getSmtpUsername());
             finder.serverSetting("SMTP password", settings.getSmtpPassword());
 
+            finder.finish();
             Map<String, Object> result = new LinkedHashMap<String, Object>();
             result.put("usages", finder.usages);
             result.put("unresolved", finder.unresolved);

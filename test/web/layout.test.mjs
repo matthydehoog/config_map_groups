@@ -247,6 +247,12 @@ assert.ok(texts(registered.component(ctx)).includes('Loading…'));
     assert.equal(report.warnings.length, 2);
     assert.equal(usageReport(['b'], {}).summary, '"b" was not found anywhere.');
     assert.equal(usageReport(['b', 'c'], {}).summary, 'None of the 2 entries were found.');
+    const mixed = usageReport(['a'], { usages: [use('a', { line: 4, through: 'isOn' }), use('a', { pattern: 'a*' })] });
+    assert.equal(mixed.summary, '"a" is used in 1 place, and possibly in 1 more.');
+    assert.deepEqual(mixed.rows.map(r => r.location), ['Source, line 4, through isOn()', 'Source (possible: a*)']);
+    assert.equal(mixed.possible, true);
+    assert.equal(usageReport(['a'], { usages: [use('a', { pattern: 'a*' })] }).summary, '"a" is possibly used in 1 place.');
+    assert.equal(usageReport(['a', 'b'], { usages: [use('a', { pattern: 'a*' })] }).summary, '1 of 2 entries are used, in 1 place (1 possible).');
     assert.equal(usageReport(['a'], { usages: [use('a')] }).summary, '"a" is used in 1 place.');
 }
 

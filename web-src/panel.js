@@ -10,7 +10,7 @@ import {
     mapToRows, rowsToMap, validateRows, fingerprint, isValidGroupName,
     rowsToPropertiesFile, exportHeader, parsePropertiesFile, groupFromHeader, GROUP_FILE_EXTENSION,
     readLayoutLenient, layoutFingerprint, changedElsewhereWarning, exportFileName, allGroupFiles, zipFiles,
-    importPlan, usageReport, USAGE_OTHER_MAPS, USAGE_UNRESOLVED, USAGE_SEARCHED
+    importPlan, usageReport, USAGE_OTHER_MAPS, USAGE_UNRESOLVED, USAGE_POSSIBLE, USAGE_SEARCHED
 } from './layout.js';
 
 const TAB_LABEL = 'Config Map Groups';
@@ -122,6 +122,7 @@ export function register(platform) {
                 line(report.summary, { fontWeight: '600' }),
                 ...report.warnings.map(w => line(w)),
                 ...(report.rows.length ? [table(report.rows, showKey)] : []),
+                ...(report.possible ? [line(USAGE_POSSIBLE)] : []),
                 ...(report.otherMaps ? [line(USAGE_OTHER_MAPS)] : []),
                 ...(report.unresolved.length ? [line(USAGE_UNRESOLVED, { marginTop: '16px' }), table(report.unresolved, false)] : []),
                 line(USAGE_SEARCHED, { marginTop: '12px' })

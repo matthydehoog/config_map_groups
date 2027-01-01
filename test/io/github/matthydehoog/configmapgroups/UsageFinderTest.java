@@ -28,9 +28,11 @@ public class UsageFinderTest {
         scan("configurationMap.get(name)", "?");
         scan("for (k in configurationMap.keySet()) {}", "?");
         // Other maps, other names and function calls aren't lookups in the configuration map.
-        scan("$c('a') + $gc('b') + $(name) + my$cfg('c') + myconfigurationMap.get('d') + channelMap.get('e')");
+        scan("$c('a') + $gc('b') + $(name) + my$cfg('c') + myconfigurationMap.get('d') + channelMap.get('e')", "?");
         scan("costs $5 and 'configuration'");
         scan(null);
+        keys();
+
         // An unfinished string or a very long one must not hang or overflow.
         scan("$cfg('" + "x".repeat(200000), "?");
         scan("$cfg('" + "x".repeat(200000) + "')", "x".repeat(200000));
@@ -49,6 +51,7 @@ public class UsageFinderTest {
                 + "<deployScript>$cfg(&apos;other&apos;)</deployScript><properties><attachmentProperties><properties><entry><string>javascript.script</string><string>$cfg(&apos;a&apos;)</string></entry></properties></attachmentProperties></properties></channel>";
         UsageFinder finder = new UsageFinder(Set.of("a"));
         finder.channel("ADT", true, channel);
+        finder.finish();
         List<String> found = new ArrayList<String>();
         for (Map<String, Object> usage : finder.usages) {
             found.add(usage.get("location") + " | " + usage.get("enabled") + " | " + usage.get("line") + " | " + usage.get("text"));
@@ -67,6 +70,7 @@ public class UsageFinderTest {
         // A channel that isn't valid XML (a control character in a script) is still searched.
         finder = new UsageFinder(Set.of("a"));
         finder.channel("Odd", true, "<channel><deployScript>\u0001 $cfg(&apos;a&apos;)</deployScript></channel>");
+        finder.finish();
         equal(finder.usages.size(), 1);
 
         finder = new UsageFinder(Set.of("a"));
@@ -75,6 +79,7 @@ public class UsageFinderTest {
         finder.alert("Down", false, "<alertModel><name>Down</name><enabled>false</enabled><actionGroups><alertActionGroup><subject>${a}</subject></alertActionGroup></actionGroups></alertModel>");
         finder.serverSetting("SMTP password", "x${a}");
         finder.serverSetting("SMTP host", null);
+        finder.finish();
         List<String> others = new ArrayList<String>();
         for (Map<String, Object> usage : finder.usages) {
             others.add(usage.get("type") + " | " + usage.get("name") + " | " + usage.get("location") + " | " + usage.get("text"));
@@ -94,6 +99,9 @@ public class UsageFinderTest {
             equal(report.readsOtherMaps(), true);
             equal(report.warnings().size(), 1);
             equal(report.usages.get(2).location, "Subject (disabled)");
+            report = new UsageReport(List.of("a"), "{\"usages\":[{\"key\":\"a\",\"location\":\"Source\",\"line\":4,\"through\":\"isOn\"},{\"key\":\"a\",\"location\":\"\",\"pattern\":\"a*\"}]}");
+            equal(report.summary(), "\"a\" is used in 1 place, and possibly in 1 more.");
+            equal(report.usages.get(0).location + "; " + report.usages.get(1).location, "Source, line 4, through isOn(); Possible: a*");
             equal(new UsageReport(List.of("b"), "{}").summary(), "\"b\" was not found anywhere.");
         } catch (java.io.IOException e) {
             throw new AssertionError(e);
@@ -104,6 +112,64 @@ public class UsageFinderTest {
         equal(shown.contains("$cfg('k')") && shown.startsWith("...") && shown.endsWith("...") && shown.length() <= 206, true);
 
         System.out.println("All usage checks passed.");
+    }
+
+    /** Lookups whose key isn't written out: each line is key@line, with * for a possible match and > for a call. */
+    private static void keys() {
+        // The key is given to a helper function.
+        find("function isOn(key, dflt) {\n  var v = String($cfg(key) || '');\n}\nisOn('a', true);\nisOn(\"b\", false); // isOn('c')", "a@4>isOn", "b@5>isOn");
+        find("var get = function (k) { return configurationMap.containsKey(k) ? configurationMap.get(k) : ''; };\nget('a')", "a@2>get");
+        find("const get = k => $cfg(k);\nget('a')", "a@2>get");
+        find("function x(k) { return $cfg(k); }\nfunction y(n, k) { return x('site_' + k); }\ny(1, 'one');\ny(2, z);", "site_one@3>y", "site_one@4>y*", "site_two@4>y*");
+        find("function f(k) { k = k || 'a'; return $cfg(k); }\nf('b'); f(other);", "a@1", "b@2>f", "?@2>f");
+        find("function f(k) { return f(k) + $cfg(k); }", "?@1");
+        // Variables, joined strings and choices.
+        find("var k = 'a';\n$cfg(k)", "a@2");
+        find("var k = 'site_'\n  + 'one';\n$cfg(k)", "site_one@3");
+        find("var k = test ? 'a' : (other ? 'b' : 'c');\n$cfg(k)", "a@2", "b@2", "c@2");
+        find("$cfg(x ? y ? 'a' : 'b' : 'c')", "a@1", "b@1", "c@1");
+        find("$cfg('site_' + name)", "site_one@1*", "site_two@1*");
+        find("$cfg(`site_${name}`)", "site_one@1*", "site_two@1*");
+        find("$(x + '_one')", "site_one@1*");
+        find("$(name) + $(msg['PID'])");
+        find("var k = 'a'; k += x;\n$cfg(k)", "?@2", "a@2");
+        find("for (var k in list) { $cfg(k); }", "?@1");
+        find("configurationMap.keySet()", "?@1");
+        find("$cfg(x + '_' + y)", "?@1");
+        find("$cfg(msg['PID']['PID.3'].toString())", "?@1");
+        find("// $cfg(name)\n/* configurationMap */");
+        // A variable with the same name in another function is another variable.
+        find("function p() { var k = 'a'; }\nfunction q(k) { return $cfg(k); }\nq('b')", "b@3>q");
+        // Quotes and brackets in regular expressions and comments don't confuse it.
+        find("var r = s.replace(/['\"{]/g, ''); // it's {\nfunction f(k) { return $cfg(k); }\nf('a')", "a@3>f");
+
+        // A code template's function, called from a channel; not one that the script defines itself.
+        UsageFinder finder = new UsageFinder(Set.of("a", "b", "c"));
+        finder.globalScript("Deploy", "cfgOr('a', 1)");
+        finder.globalScript("Undeploy", "function cfgOr(x) {}\ncfgOr('b')");
+        finder.codeTemplate("Lib", "cfgOr", "function cfgOr(key, other) { return $cfg(key) || other; }");
+        finder.finish();
+        equal(finder.usages.size(), 1);
+        equal(finder.usages.get(0).get("name") + " " + finder.usages.get(0).get("through") + " " + finder.usages.get(0).get("text"), "Deploy cfgOr cfgOr('a', 1)");
+        equal(finder.unresolved.size(), 0);
+    }
+
+    private static void find(String script, String... expected) {
+        UsageFinder finder = new UsageFinder(new java.util.TreeSet<String>(List.of("a", "b", "c", "site_one", "site_two")));
+        finder.globalScript("Deploy", script);
+        finder.finish();
+        List<String> found = new ArrayList<String>();
+        for (List<Map<String, Object>> list : List.of(finder.unresolved, finder.usages)) {
+            for (Map<String, Object> usage : list) {
+                found.add(usage.getOrDefault("key", "?") + "@" + Math.max(1, (Integer) usage.get("line")) + (usage.containsKey("through") ? ">" + usage.get("through") : "") + (usage.containsKey("pattern") ? "*" : ""));
+            }
+        }
+        java.util.Collections.sort(found);
+        List<String> sorted = new ArrayList<String>(List.of(expected));
+        java.util.Collections.sort(sorted);
+        if (!sorted.equals(found)) {
+            throw new AssertionError(script + "\nexpected " + sorted + "\n but was " + found);
+        }
     }
 
     private static void scan(String text, String... keys) {

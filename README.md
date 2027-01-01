@@ -51,9 +51,11 @@ It searches what is saved on the server, deployed or not:
 
 It finds `$cfg('key')`, `configurationMap.get('key')`, `$('key')`, `${key}`, `$key` and `${maps.get('key')}`. Before you remove an entry because it was not found, keep in mind:
 
-- A key that is put together while a script runs, such as `$cfg('site_' + name)`, can't be matched to an entry. The dialog lists those `$cfg` and `configurationMap` lookups separately. A `$(name)` lookup with a variable is not listed.
+- When the key isn't written in the lookup itself, the search follows variables, joined strings and helper functions. With `function isOn(key) { return $cfg(key) == 'true'; }`, a call `isOn('send_mail')` counts as a use of `send_mail`. This also works for helper functions in code templates.
+- When only a part of the key is known, such as `$cfg('site_' + name)`, every entry that fits is marked **(possible: site_*)**.
+- When nothing is known about the key, for example because it comes from the message, the dialog lists the `$cfg` or `configurationMap` lookup separately, so you can check it yourself. A `$(name)` lookup like that is not listed.
 - `${key}` and `$('key')` also read other maps, such as the channel map. A place that uses them can mean a variable with the same name.
-- Code in comments counts as a use.
+- A lookup in a comment counts as a use when the key is written in it.
 - Scripts in files outside OIE, settings of other extensions, and entries used by other programs are not searched.
 
 ## Export and import a group
