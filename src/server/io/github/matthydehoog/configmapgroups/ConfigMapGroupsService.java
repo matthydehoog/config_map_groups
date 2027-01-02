@@ -75,9 +75,9 @@ public class ConfigMapGroupsService implements ServicePlugin {
                 new String[] { ExtensionServletInterface.OPERATION_PLUGIN_PROPERTIES_GET, OPERATION_GET_MAP },
                 tasks(TaskConstants.SETTINGS_REFRESH, "doExportGroup", "doExportAllGroups"));
         ExtensionPermission save = new ExtensionPermission(PLUGIN_NAME, PERMISSION_SAVE,
-                "Allows creating, renaming and deleting groups, moving entries between groups, and saving. Adding, editing, removing or importing entries also needs Edit Configuration Map.",
+                "Allows creating, renaming and deleting groups, moving entries between groups, and saving. Adding, editing, renaming, removing or importing entries also needs Edit Configuration Map.",
                 new String[] { ExtensionServletInterface.OPERATION_PLUGIN_PROPERTIES_SET },
-                tasks(TaskConstants.SETTINGS_SAVE, "doNewGroup", "doRenameGroup", "doDeleteGroup", "doMoveEntries", "doImportIntoGroup"));
+                tasks(TaskConstants.SETTINGS_SAVE, "doNewGroup", "doRenameGroup", "doDeleteGroup", "doMoveEntries", "doRenameKey", "doImportIntoGroup"));
         ExtensionPermission usage = new ExtensionPermission(PLUGIN_NAME, PERMISSION_USAGE,
                 "Shows where configuration map entries are used, and which are missing or unused, with the matching lines from channels, code templates, global scripts, alerts and mail settings.",
                 new String[] { OPERATION_FIND_USAGES, OPERATION_CHECK_ENTRIES },

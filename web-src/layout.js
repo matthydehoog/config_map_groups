@@ -558,3 +558,30 @@ export function checkReport(groups, raw) {
         unresolved: (data.unresolved || []).map(usageRow)
     };
 }
+
+export const RENAME_KEPT = 'The value, comment and group stay the same. Click Save afterwards to store the new key.';
+
+/** Why an entry can't get this key, or null if it can. The same rules and wording as the Swing tab (KeyRename.java). */
+export function renameProblem(newKey, otherKeys) {
+    if (newKey.trim() === '') return 'Enter a key.';
+    if (otherKeys.includes(newKey)) return `An entry with the key "${newKey}" already exists.`;
+    // The Swing Administrator shows only one of two keys that differ in case, and loses the other on save.
+    const other = otherKeys.find(k => k.toLowerCase() === newKey.toLowerCase());
+    return other === undefined ? null : `The key "${other}" already exists and differs only in upper and lower case.`;
+}
+
+/** Something to know about a key that is allowed, or null. With a name like this, OIE leaves ${name} as it is. */
+export function renameHint(newKey) {
+    return newKey.trim() === '' || /^[A-Za-z_][A-Za-z0-9_-]*$/.test(newKey) ? null : "${...} can't read a key like this. Only scripts can, with $cfg('...').";
+}
+
+/** What the rename means for the places that were found. usedKey is the key they use now. */
+export function renameConsequences(usedKey, currentKey, used) {
+    return [
+        ...(usedKey !== currentKey ? [`On the server this entry is still called "${usedKey}", so these are the places that use that key.`] : []),
+        ...(used ? [
+            "The places below are not changed. After you save, they don't find the entry until you change the key there too.",
+            'Missing / Unused shows which places still use the old key.'
+        ] : [])
+    ];
+}

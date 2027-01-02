@@ -119,6 +119,7 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
         addTask("doRenameGroup", "Rename Group", "Rename the selected group.", "", icon("images/application_form_edit.png"));
         addTask("doDeleteGroup", "Delete Group", "Delete the selected group. Its entries are kept and become ungrouped.", "", icon("images/delete.png"));
         addTask("doMoveEntries", "Move Entries", "Move the selected entries to another group.", "", icon("images/table_edit.png"));
+        addTask("doRenameKey", RenamePanel.TITLE, "Give the selected entry another key, and show the places that use the old one.", "", icon("images/application_form_edit.png"));
         addTask("doShowUsages", UsagePanel.TITLE, "Show the channels, scripts, code templates and alerts that use the selected entries.", "", icon("images/folder_explore.png"));
         addTask("doCheckEntries", "Missing / Unused", "Show keys that are used but don't exist, and entries that nothing seems to use.", "", icon("images/error.png"));
         addTask("doExportGroup", "Export Group", "Export the entries of the selected group to a .cmgroup file.", "", icon("images/report_go.png"));
@@ -219,6 +220,7 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
         for (Entry<String, ConfigurationProperty> entry : sorted.entrySet()) {
             ConfigurationProperty property = entry.getValue();
             rows.add(new Row(entry.getKey(), property == null ? "" : property.getValue(), property == null ? "" : property.getComment(), layout.getAssignments().get(entry.getKey())));
+            rows.get(rows.size() - 1).savedKey = entry.getKey();
         }
 
         rebuildGroupList(selectedItem());
@@ -305,6 +307,10 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
     private void save(final Map<String, ConfigurationProperty> map, final GroupLayout layout, final java.util.Collection<String> keys) {
         final String workingId = getFrame().startWorking("Saving " + getTabName() + " settings...");
         final Properties properties = layout.toProperties(keys);
+        final Map<Row, String> sentKeys = new java.util.IdentityHashMap<Row, String>();
+        if (map != null) {
+            rows.forEach(row -> sentKeys.put(row, row.key));
+        }
 
         SwingWorker<Void, Void> worker = new SwingWorker<Void, Void>() {
             private boolean mapSaved;
@@ -329,6 +335,7 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
             public void done() {
                 if (mapSaved) {
                     loadedMap = copy(map);
+                    sentKeys.forEach((row, key) -> row.savedKey = key);
                 }
                 if (saved) {
                     loadedLayout = GroupLayout.readLenient(properties);
@@ -474,6 +481,73 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
             return;
         }
         moveRows(selected, UNGROUPED_LABEL.equals(choice) ? null : (String) choice);
+    }
+
+    /**
+     * Gives the selected entry another key. The dialog also shows the places that use the old key;
+     * those are not changed. Like every other change, the rename is stored on Save.
+     */
+    public void doRenameKey() {
+        if (!canEditEntries) {
+            return;
+        }
+        stopEditing();
+        List<Row> selected = selectedRows();
+        if (selected.size() != 1 || selected.get(0).key.isBlank()) {
+            getFrame().alertInformation(this, "Select one entry to rename.");
+            return;
+        }
+        final Row row = selected.get(0);
+        // Channels use the key that is on the server, also when the entry was already renamed here.
+        final String usedKey = row.savedKey == null || row.savedKey.isBlank() ? row.key : row.savedKey;
+        if (!usagesButton.isEnabled()) {
+            renameKey(row, usedKey, null, "Your role can't see where entries are used. Places that use the old key are not changed.");
+            return;
+        }
+
+        final String workingId = getFrame().startWorking("Searching where the entry is used...");
+        SwingWorker<UsageReport, Void> worker = new SwingWorker<UsageReport, Void>() {
+            @Override
+            public UsageReport doInBackground() throws Exception {
+                Set<String> keys = Collections.singleton(usedKey);
+                return new UsageReport(keys, getFrame().mirthClient.getServlet(ConfigMapGroupsServletInterface.class).findUsages(keys));
+            }
+
+            @Override
+            public void done() {
+                getFrame().stopWorking(workingId);
+                UsageReport report = null;
+                try {
+                    report = get();
+                } catch (Exception e) {
+                    getFrame().alertThrowable(getFrame(), e.getCause() == null ? e : e.getCause());
+                }
+                renameKey(row, usedKey, report, "Could not search where \"" + usedKey + "\" is used. Places that use it are not changed.");
+            }
+        };
+        worker.execute();
+    }
+
+    private void renameKey(Row row, String usedKey, UsageReport report, String notSearched) {
+        List<String> otherKeys = new ArrayList<String>();
+        for (Row other : rows) {
+            if (other != row) {
+                otherKeys.add(other.key);
+            }
+        }
+        String key = new RenamePanel(row.key, usedKey, otherKeys, report, notSearched).showDialog(getFrame());
+        // The tab can have been refreshed while the search was running.
+        if (key == null || !rows.contains(row)) {
+            return;
+        }
+        row.key = key;
+        setSaveEnabled(true);
+        refreshView();
+        if (!visibleRows.contains(row)) {
+            // The filter was on the old key.
+            filterField.setText("");
+        }
+        selectRow(row);
     }
 
     /** Shows where the selected entries are used. The server does the search, in what is saved there. */
@@ -890,13 +964,17 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
         rows.add(row);
         filterField.setText("");
         refreshView();
+        selectRow(row);
+        setSaveEnabled(true);
+    }
+
+    private void selectRow(Row row) {
         int modelIndex = visibleRows.indexOf(row);
         if (modelIndex >= 0) {
             int viewIndex = table.convertRowIndexToView(modelIndex);
             table.setRowSelectionInterval(viewIndex, viewIndex);
             table.scrollRowToVisible(viewIndex);
         }
-        setSaveEnabled(true);
     }
 
     private void removeEntries() {
@@ -1115,6 +1193,9 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
         removeButton.addActionListener(e -> removeEntries());
         JButton moveButton = new JButton("Move...");
         moveButton.addActionListener(e -> doMoveEntries());
+        JButton renameKeyButton = new JButton("Rename key...");
+        renameKeyButton.setToolTipText("Give the selected entry another key, and show the places that use the old one.");
+        renameKeyButton.addActionListener(e -> doRenameKey());
         usagesButton = new JButton("Where used...");
         usagesButton.setToolTipText("Show the channels, scripts, code templates and alerts that use the selected entries.");
         usagesButton.addActionListener(e -> doShowUsages());
@@ -1124,6 +1205,7 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
         entryEditControls.add(addButton);
         entryEditControls.add(removeButton);
         editControls.add(moveButton);
+        entryEditControls.add(renameKeyButton);
 
         JPanel entryPanel = new JPanel(new MigLayout("fill, insets 0", "[][grow][]", "[][grow]"));
         entryPanel.setBackground(Color.WHITE);
@@ -1132,9 +1214,10 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
         entryPanel.add(filterField, "growx");
         entryPanel.add(showValuesCheckbox, "wrap");
         entryPanel.add(new JScrollPane(table), "span 2, grow, h 60:120:");
-        entryPanel.add(addButton, "flowy, split 5, growx, aligny top");
+        entryPanel.add(addButton, "flowy, split 6, growx, aligny top");
         entryPanel.add(removeButton, "growx");
         entryPanel.add(moveButton, "growx");
+        entryPanel.add(renameKeyButton, "growx");
         entryPanel.add(usagesButton, "growx");
         entryPanel.add(checkButton, "growx");
 
@@ -1160,6 +1243,8 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
         String value;
         String comment;
         String group;
+        /** The key this entry has on the server, or null if it isn't there yet. */
+        String savedKey;
 
         Row(String key, String value, String comment, String group) {
             this.key = key == null ? "" : key;

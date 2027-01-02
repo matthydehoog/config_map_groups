@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import {
     rowsToPropertiesFile, exportHeader, propsToObject, layoutFromProps, layoutToProps, mapToRows, rowsToMap, validateRows, fingerprint, isValidGroupName,
     parsePropertiesFile, groupFromHeader, GROUP_FILE_MARKER, isGroupFile,
-    readLayoutLenient, layoutFingerprint, changedElsewhereWarning, exportFileName, uniqueFileNames, allGroupFiles, zipFiles, importPlan, usageReport, checkReport
+    readLayoutLenient, layoutFingerprint, changedElsewhereWarning, exportFileName, uniqueFileNames, allGroupFiles, zipFiles, importPlan, usageReport, checkReport,
+    renameProblem, renameHint, renameConsequences
 } from '../../web-src/layout.js';
 
 const CP = 'com.mirth.connect.util.ConfigurationProperty';
@@ -272,6 +273,20 @@ assert.ok(texts(registered.component(ctx)).includes('Loading…'));
     assert.equal(report.warnings.length, 1);
     assert.equal(report.unresolved.length, 1);
     assert.equal(checkReport(new Map([['a', 'G']]), {}).summary, 'Checked 1 entry: nothing is missing, and every entry is used.');
+}
+
+// ---- rename a key: the same cases and wording as the Java test (KeyRename)
+{
+    const others = ['db_host', '', 'Port'];
+    assert.equal(renameProblem('db_server', others), null);
+    assert.equal(renameProblem(' ', others), 'Enter a key.');
+    assert.equal(renameProblem('db_host', others), 'An entry with the key "db_host" already exists.');
+    assert.equal(renameProblem('PORT', others), 'The key "Port" already exists and differs only in upper and lower case.');
+    assert.equal(renameHint('db-host_2'), null);
+    assert.ok(renameHint('db.host') && renameHint('2nd') && renameHint('db host'));
+    assert.equal(renameConsequences('a', 'a', false).length, 0);
+    assert.equal(renameConsequences('a', 'a', true).length, 2);
+    assert.match(renameConsequences('a', 'b', false)[0], /still called "a"/);
 }
 
 // ---- layout change detection
