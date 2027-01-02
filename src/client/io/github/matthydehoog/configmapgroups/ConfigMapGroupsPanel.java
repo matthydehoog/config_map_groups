@@ -98,6 +98,7 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
     private JComboBox<String> groupComboBox;
     private JButton usagesButton;
     private JButton checkButton;
+    private JButton historyButton;
     private boolean updatingGroupList;
 
     /** Controls that change groups or move entries between them; need Save Config Map Groups. */
@@ -108,6 +109,8 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
     private boolean canEdit = true;
     /** True if the user may also add, remove, edit and import entries. */
     private boolean canEditEntries = true;
+    /** True if the user may choose how long the change history is kept, and delete it. */
+    private boolean canManageHistory = true;
 
     public ConfigMapGroupsPanel(String tabName, String pluginName) {
         super(tabName);
@@ -122,6 +125,7 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
         addTask("doRenameKey", RenamePanel.TITLE, "Give the selected entry another key, and show the places that use the old one.", "", icon("images/application_form_edit.png"));
         addTask("doShowUsages", UsagePanel.TITLE, "Show the channels, scripts, code templates and alerts that use the selected entries.", "", icon("images/folder_explore.png"));
         addTask("doCheckEntries", "Missing / Unused", "Show keys that are used but don't exist, and entries that nothing seems to use.", "", icon("images/error.png"));
+        addTask("doShowHistory", HistoryPanel.TITLE, "Show who changed which entry and when, and restore an old value.", "", icon("images/table.png"));
         addTask("doExportGroup", "Export Group", "Export the entries of the selected group to a .cmgroup file.", "", icon("images/report_go.png"));
         addTask("doExportAllGroups", "Export All Groups", "Export every group to its own .cmgroup file in a folder, plus one for the ungrouped entries.", "", icon("images/report_go.png"));
         int last = addTask("doImportIntoGroup", "Import into Group", "Add or update entries from a .cmgroup or .properties file in one group. Other entries are not changed.", "", icon("images/report_disk.png"));
@@ -148,6 +152,8 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
         }
         usagesButton.setEnabled(authorization.checkTask(getTaskPane().getName(), "doShowUsages"));
         checkButton.setEnabled(authorization.checkTask(getTaskPane().getName(), "doCheckEntries"));
+        historyButton.setEnabled(authorization.checkTask(getTaskPane().getName(), "doShowHistory"));
+        canManageHistory = authorization.checkTask(getTaskPane().getName(), "doManageHistory");
         table.setDragEnabled(canEdit);
     }
 
@@ -616,6 +622,97 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
             }
         };
         worker.execute();
+    }
+
+    /**
+     * Shows who changed which entry and when. With one entry selected, the dialog starts with the
+     * changes of that entry.
+     */
+    public void doShowHistory() {
+        stopEditing();
+        List<Row> selected = selectedRows();
+        // The history has the key that is on the server, also when the entry was renamed here.
+        final String filter = selected.size() != 1 ? "" : selected.get(0).savedKey == null ? selected.get(0).key : selected.get(0).savedKey;
+        final HistoryPanel.Server server = new HistoryPanel.Server() {
+            private ConfigMapGroupsServletInterface servlet() {
+                return getFrame().mirthClient.getServlet(ConfigMapGroupsServletInterface.class);
+            }
+
+            @Override
+            public ChangeHistory load() throws Exception {
+                return new ChangeHistory(servlet().getHistory());
+            }
+
+            @Override
+            public void setDays(int days) throws Exception {
+                servlet().setHistoryDays(days);
+            }
+
+            @Override
+            public void clear() throws Exception {
+                servlet().clearHistory();
+            }
+        };
+
+        final String workingId = getFrame().startWorking("Loading the change history...");
+        SwingWorker<ChangeHistory, Void> worker = new SwingWorker<ChangeHistory, Void>() {
+            @Override
+            public ChangeHistory doInBackground() throws Exception {
+                return server.load();
+            }
+
+            @Override
+            public void done() {
+                getFrame().stopWorking(workingId);
+                try {
+                    ChangeHistory.Change change = new HistoryPanel(get(), filter, showValuesCheckbox.isSelected(), canEditEntries, canManageHistory, server).showDialog(getFrame());
+                    if (change != null) {
+                        restore(change);
+                    }
+                } catch (Exception e) {
+                    getFrame().alertThrowable(getFrame(), e.getCause() == null ? e : e.getCause());
+                }
+            }
+        };
+        worker.execute();
+    }
+
+    /**
+     * Puts the value and comment from before the change back in the tab. An entry that is gone is
+     * added again, in the group it was in. Like every other change, it is stored on Save.
+     */
+    private void restore(ChangeHistory.Change change) {
+        Row row = null;
+        List<String> otherKeys = new ArrayList<String>();
+        for (Row other : rows) {
+            if (other.key.equals(change.key)) {
+                row = other;
+            } else {
+                otherKeys.add(other.key);
+            }
+        }
+        if (row == null) {
+            String problem = KeyRename.problem(change.key, otherKeys);
+            if (problem != null) {
+                getFrame().alertWarning(this, "\"" + change.key + "\" can't be restored. " + problem);
+                return;
+            }
+            row = new Row(change.key, change.before[0], change.before[1], groups.contains(change.group) ? change.group : null);
+            rows.add(row);
+        } else if (row.value.equals(change.before[0]) && row.comment.equals(change.before[1])) {
+            getFrame().alertInformation(this, "\"" + change.key + "\" already has this value and comment.");
+            return;
+        } else {
+            row.value = change.before[0];
+            row.comment = change.before[1];
+        }
+        setSaveEnabled(true);
+        refreshView();
+        if (!visibleRows.contains(row)) {
+            filterField.setText("");
+            rebuildGroupList(GroupItem.ALL);
+        }
+        selectRow(row);
     }
 
     /**
@@ -1202,6 +1299,9 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
         checkButton = new JButton("Missing / unused...");
         checkButton.setToolTipText("Check all entries: show keys that are used but don't exist, and entries that nothing seems to use.");
         checkButton.addActionListener(e -> doCheckEntries());
+        historyButton = new JButton("History...");
+        historyButton.setToolTipText("Show who changed which entry and when, and restore an old value. With one entry selected, its changes are shown first.");
+        historyButton.addActionListener(e -> doShowHistory());
         entryEditControls.add(addButton);
         entryEditControls.add(removeButton);
         editControls.add(moveButton);
@@ -1214,12 +1314,13 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
         entryPanel.add(filterField, "growx");
         entryPanel.add(showValuesCheckbox, "wrap");
         entryPanel.add(new JScrollPane(table), "span 2, grow, h 60:120:");
-        entryPanel.add(addButton, "flowy, split 6, growx, aligny top");
+        entryPanel.add(addButton, "flowy, split 7, growx, aligny top");
         entryPanel.add(removeButton, "growx");
         entryPanel.add(moveButton, "growx");
         entryPanel.add(renameKeyButton, "growx");
         entryPanel.add(usagesButton, "growx");
         entryPanel.add(checkButton, "growx");
+        entryPanel.add(historyButton, "growx");
 
         JSplitPane splitPane = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, groupPanel, entryPanel);
         splitPane.setBorder(null);

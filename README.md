@@ -22,6 +22,7 @@ Groups only change how keys are shown. Keys stay flat, so `$cfg('key')`, `config
 - **Where used** shows the channels, scripts, code templates and alerts that use an entry, see [Where an entry is used](#where-an-entry-is-used).
 - **Rename key** gives an entry another key and shows every place that still uses the old one, see [Rename a key](#rename-a-key).
 - **Missing / unused** checks the whole map: keys that are used but don't exist, and entries that nothing seems to use, see [Missing and unused entries](#missing-and-unused-entries).
+- **History** shows who changed which entry and when, with the old value and a way to restore it, see [Change history](#change-history).
 - Export one group to a `.cmgroup` file, or every group to its own file at once, and import a file into one group, without touching the rest of the map. A preview shows what an import will add or change before you apply it.
 - Works with the [Role-Based Access Control](https://github.com/diridium-com/role-based-access-control) plugin, which can also hide the built-in Configuration Map tab so only Config Map Groups is left.
 - Works with the configuration map stored in a file or in the database.
@@ -93,6 +94,43 @@ The web administrator has the same dialog:
 
 ![The Rename key dialog in the web administrator](docs/images/web-rename-key.png)
 
+## Change history
+
+Click **History...** (or **History** in the task pane) to see who changed which entry and when, with the old and the new value and comment. If one entry is selected, or ticked in the web administrator, the list starts filtered on its key. Clear the filter to see all changes.
+
+![The History dialog in the Administrator](docs/images/swing-history.png)
+
+To get an old value back, select the change and click **Restore old value** (**Restore** in the web administrator). This puts the value and comment from before that change in the tab. Nothing is stored until you click **Save**. An entry that was removed is added again, in the group it was in if that group still exists.
+
+The history starts when you install version 1.7.0 or later. It sees every change of an entry's value or comment, no matter where it was made, but not always who made it:
+
+| Changed by | User shown |
+| --- | --- |
+| This tab, the built-in Configuration Map tab, or another program that uses OIE's API | The user who was logged in |
+| Restoring a server configuration (backup) | The user, with "(server restore)" |
+| A script in a channel, or another extension | Unknown (script or extension) |
+| Editing `configuration.properties`, or any other change while the server or this plugin was not running | Unknown (server was off) |
+
+- For unknown users, the time is when the plugin noticed the change. On a running server it looks every 10 seconds. If a script changes an entry more than once in between, you see only the last value.
+- OIE can change a value itself when it restarts with the map in a file: it drops spaces at the start and fills in `${other_key}`. That is listed as changed while the server was off.
+- A renamed key is listed as one entry removed and one added. Changes to groups are not in the history.
+
+The web administrator has the same dialog:
+
+![The History dialog in the web administrator](docs/images/web-history.png)
+
+### Old passwords in the history
+
+Values can be passwords, so the history also holds old passwords.
+
+- They are stored in OIE's database, encrypted with the server's own key (the one in `keystore.jks`). If you replace that key, older changes can't be read anymore, and the dialog says so.
+- The dialog masks values unless **Show values** is on. With Role-Based Access Control, only roles with **View Config Map History** can open it.
+- **Keep changes for** sets how long changes are kept: 30 days, 90 days, 1 year (the default) or no time limit. At most about 5,000 changes by known users and 1,000 by unknown ones are kept. **Don't keep history** deletes everything and turns the history off.
+- **Delete history** removes all changes at once, for example before you uninstall the plugin. OIE's event log keeps a line that says who did it.
+- The history is not part of a server backup.
+
+OIE itself also writes the whole configuration map, with readable values, to its event log (**Events**) each time the map is saved. This plugin can't change that, and deleting the history doesn't remove those events.
+
 ## Export and import a group
 
 **Export Group** saves the entries of the selected group as a group file (`.cmgroup`). It works for a group, for (Ungrouped) and for All entries, and contains what the tab shows, including changes you haven't saved yet. The file is UTF-8 text in `.properties` style, with a header that names the group.
@@ -140,13 +178,15 @@ The web part is the `webadmin/` folder inside the extension zip. Web Support ser
 
 ## Role-Based Access Control
 
-With the [Role-Based Access Control](https://github.com/diridium-com/role-based-access-control) plugin installed, the role editor shows a **Configuration Map Groups** section. The picture shows the first two of its three permissions:
+With the [Role-Based Access Control](https://github.com/diridium-com/role-based-access-control) plugin installed, the role editor shows a **Configuration Map Groups** section. The picture shows the first two of its five permissions:
 
 ![The Configuration Map Groups section in the role editor](docs/images/rbac-role-editor.png)
 
 - **View Config Map Groups**: shows the Config Map Groups tab with its entries, its Refresh task, Export Group and Export All Groups.
 - **Save Config Map Groups**: New, Rename, Delete and reorder groups, move entries between groups, Rename Key, Import into Group, and Save.
 - **View Config Map Usage** (new in 1.4.0): Where Used, and Missing / Unused. Without it, Rename Key still works, but doesn't list the places that use the old key. It is separate because the dialogs show lines from channels, code templates, global scripts, alerts and mail settings. Roles made before 1.4.0 don't have it, so tick it for the roles that may see those lines. Channels that a role may not see are left out, and the dialogs say so.
+- **View Config Map History** (new in 1.7.0): History, with old and new values.
+- **Manage Config Map History** (new in 1.7.0): choosing how long the history is kept, and deleting it. Roles made before 1.7.0 have neither of these two, so tick them where needed. Restoring an old value needs the same permissions as editing an entry.
 
 The tab reads the configuration map through the plugin's own API call, so View Config Map Groups is enough to see the entries. It doesn't need the engine's **View Configuration Map**. Adding, editing, renaming, removing or importing entries does need the engine's **Edit Configuration Map**. A role with Save Config Map Groups but without Edit Configuration Map can still organise groups: a save that only changes groups doesn't send the map. Without Save Config Map Groups, the tab is read-only in both the Swing and the web administrator. The server enforces the same permissions. The permissions are registered when the engine starts, so restart it after installing or updating this plugin.
 
@@ -170,6 +210,7 @@ After the user logs in again, Settings shows Config Map Groups but no Configurat
 - The tab reads the configuration map through the plugin's own call, `GET /api/extensions/configmapgroups/configurationMap`. It returns the same data as `GET /api/server/configurationMap`, but needs View Config Map Groups instead of the engine's View Configuration Map.
 - The configuration map is saved through the normal API (`PUT /api/server/configurationMap`), the same way the built-in tab saves it, but only when you changed entries. A save that only changes groups leaves the map alone.
 - The group layout is saved as this plugin's properties (`PUT /api/extensions/Configuration Map Groups/properties`), as two JSON values: the list of groups and a key-to-group map. Assignments for keys that no longer exist are dropped when you save.
+- The change history is stored in OIE's database, in the CONFIGURATION table under the category `Configuration Map Groups History`, see [Old passwords in the history](#old-passwords-in-the-history).
 - Before it saves, the tab checks whether the map (when you changed entries) or the groups changed on the server since you loaded them, for example in the built-in tab or by another user. If they did, the tab asks before it overwrites those changes.
 
 ### Configuration map in the database
@@ -190,8 +231,8 @@ With the [OIE Community Store](https://github.com/gibson9583/oie-community-store
 
 ### By hand
 
-1. Download `configmapgroups-1.6.0.zip` from the [releases](https://github.com/matthydehoog/config_map_groups/releases). The release notes list its SHA-256.
-2. In the Administrator, go to **Extensions** > **Install Extension** and choose `configmapgroups-1.6.0.zip`.
+1. Download `configmapgroups-1.7.0.zip` from the [releases](https://github.com/matthydehoog/config_map_groups/releases). The release notes list its SHA-256.
+2. In the Administrator, go to **Extensions** > **Install Extension** and choose `configmapgroups-1.7.0.zip`.
 3. Restart the OIE server, then log in to the Administrator again.
 
 The plugin is marked compatible with OIE 4.6.0, 4.6.1, 4.7.0 and 4.7.1 (the `mirthVersion` entry in `plugin.xml`). OIE only loads a plugin whose list contains its exact version, so add other versions there if you need them.
@@ -206,7 +247,7 @@ You need JDK 17 or newer and an installed OIE (the folder that contains `server-
 ./build.sh /opt/oie
 ```
 
-The zip is written to `build/configmapgroups-1.6.0.zip`.
+The zip is written to `build/configmapgroups-1.7.0.zip`.
 
 To sign the jars with your own certificate, pass a PKCS12 keystore. The password is read from the environment, so it stays off the command line:
 
@@ -220,7 +261,7 @@ The alias is `x-connections` (`SIGN_ALIAS` to change it). The build checks the s
 
 1. Set the new version in `plugin.xml` (`pluginVersion`), `webadmin/plugin.json` (`version`), `oie.json` (`version`), `build.sh` (`VERSION`) and the zip name in this README. The build checks that they agree (`.github/scripts/check-versions.sh`).
 2. Merge the pull request.
-3. Push a tag `v<version>` on the merge commit, for example `git tag v1.6.0 && git push origin v1.6.0`.
+3. Push a tag `v<version>` on the merge commit, for example `git tag v1.7.0 && git push origin v1.7.0`.
 
 The `Build` workflow builds and tests every pull request and push to `main` against OIE 4.6.0, unsigned. On a version tag it also builds the zip, signs the server and client jars in the `sign` job, and creates the GitHub release with the zip and its SHA-256. The `sign` job runs in the GitHub environment `release`, which holds the secrets `SIGNING_KEYSTORE_BASE64` (the PKCS12 file in base64) and `SIGNING_STOREPASS`, limited to `v*` tags. Without those secrets the job fails, so every release is signed. The keystore itself is never committed.
 
@@ -235,7 +276,7 @@ node tools/build-web.mjs
 To run the checks:
 
 ```
-./test.sh /opt/oie                  # stored group layout (Java)
+./test.sh /opt/oie                  # group layout, usage search and change history (Java)
 node test/web/layout.test.mjs       # web tab helpers and a render check
 ```
 

@@ -589,6 +589,81 @@ function renameConsequences(usedKey, currentKey, used) {
     ];
 }
 
+const HISTORY_UNKNOWN = "Unknown: the change was not saved through OIE's API, so the server can't tell who made it. The time is when it was noticed.";
+const HISTORY_OFF = 'No history is kept. Choose how long to keep changes to turn it on.';
+const HISTORY_RESTORE = 'Restore puts the old value and comment back in the tab. Click Save afterwards to store them.';
+const HISTORY_CLEAR_WARNING = 'This deletes all changes, with their old values. New changes are still kept. Continue?';
+/** The choices for how long changes are kept, in days: -1 is no limit, 0 is off. */
+const HISTORY_DAYS = [30, 90, 365, -1, 0];
+
+function historyDaysLabel(days) {
+    return days === 0 ? "Don't keep history" : days < 0 ? 'No time limit' : days === 365 ? '1 year' : `${days} days`;
+}
+
+/** The question before changes are deleted by keeping them shorter, or null if nothing can get lost. */
+function historyShorterWarning(from, to) {
+    if (to === 0) return 'This deletes the whole change history, and new changes are no longer kept. Continue?';
+    return to > 0 && (from < 0 || to < from) ? `This deletes all changes older than ${historyDaysLabel(to)}. Continue?` : null;
+}
+
+/**
+ * Turns the server's change history into what the History dialog shows. The same rules and wording
+ * as the Swing tab (ChangeHistory.java). formatTime turns milliseconds into text. Returns { days,
+ * changes, notes, summary(shown) }; each change is { time, who, key, what, before, after, group },
+ * where before and after are { value, comment }, or null when the entry didn't exist.
+ */
+function historyReport(raw, formatTime) {
+    const data = (typeof raw === 'string' ? JSON.parse(raw) : raw) || {};
+    const how = { RESTORE: ' (server restore)', OTHER: ' (script or extension)', OFFLINE: ' (server was off)' };
+    const state = s => (s ? { value: s[0], comment: s[1] } : null);
+    const what = (before, after) => {
+        if (!before) return 'Added';
+        if (!after) return 'Removed';
+        const value = before.value !== after.value;
+        const comment = before.comment !== after.comment;
+        return value && comment ? 'Value and comment changed' : value ? 'Value changed' : 'Comment changed';
+    };
+    const changes = (data.changes || []).map(c => {
+        const before = state(c.old);
+        const after = state(c.new);
+        return { time: formatTime(c.time), who: (c.user ?? 'Unknown') + (how[c.source] || ''), key: c.key, what: what(before, after), before, after, group: c.group ?? null };
+    });
+    const all = changes.length;
+    return {
+        days: data.days,
+        changes,
+        notes: [
+            ...((data.changes || []).some(c => (c.user ?? null) === null) ? [HISTORY_UNKNOWN] : []),
+            ...(data.trimmed > 0 ? [`There were too many changes to keep all of them, so changes up to ${formatTime(data.trimmed)} can be missing.`] : []),
+            ...(data.unreadable > 0 ? [`${data.unreadable === 1 ? '1 change' : `${data.unreadable} changes`} can't be read, because the server's encryption key was replaced.`] : [])
+        ],
+        summary: shown => (data.days === 0 ? HISTORY_OFF
+            : `${all === 0 ? 'No changes' : shown < all ? `Showing ${shown} of ${all} changes` : all === 1 ? '1 change' : `${all} changes`} since ${formatTime(data.since)}.`)
+    };
+}
+
+/** The changes whose key or user contains the text. */
+function filterHistory(changes, filter) {
+    const text = filter.trim().toLowerCase();
+    return changes.filter(c => c.key.toLowerCase().includes(text) || c.who.toLowerCase().includes(text));
+}
+
+/**
+ * What restoring the value from before a change does to the rows of the tab. Returns { problem }
+ * when it can't be done, or { row, added }: the restored row, which is new when added is true.
+ */
+function restorePlan(rows, groups, change) {
+    const row = rows.find(r => r.key === change.key);
+    const { value, comment } = change.before;
+    if (row) {
+        if (row.value === value && row.comment === comment) return { problem: `"${change.key}" already has this value and comment.` };
+        return { row: { ...row, value, comment }, added: false };
+    }
+    const problem = renameProblem(change.key, rows.map(r => r.key));
+    if (problem) return { problem: `"${change.key}" can't be restored. ${problem}` };
+    return { row: { key: change.key, value, comment, group: groups.includes(change.group) ? change.group : null, propKey: null, prop: null }, added: true };
+}
+
 // ---- web-src/panel.js ----
 // Config Map Groups tab for the OIE web administrator (Web Support plugin).
 // Plain JavaScript (no build step): React comes from platform.React and the
@@ -627,6 +702,8 @@ export function register(platform) {
     const mayEdit = () => allowed(TASK_GROUP, 'doSave');
     const mayShowUsages = () => allowed(TASK_GROUP, 'doShowUsages');
     const mayCheckEntries = () => allowed(TASK_GROUP, 'doCheckEntries');
+    const mayShowHistory = () => allowed(TASK_GROUP, 'doShowHistory');
+    const mayManageHistory = () => allowed(TASK_GROUP, 'doManageHistory');
     const mayEditEntries = () => mayEdit() && allowed('settings_Configuration Map', 'doSave');
 
     // The Import into Group dialog: pick a group, and see what the import would do to each
@@ -795,6 +872,97 @@ export function register(platform) {
         });
     }
 
+    const loadHistory = async () => historyReport(
+        await api.get('/extensions/configmapgroups/history', undefined, { accept: 'text/plain' }),
+        time => new Date(time).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'medium' }));
+
+    // The History dialog: who changed which entry and when. Resolves with the change whose old
+    // value the user wants back, or null when closed.
+    function historyDialog(first, initialFilter, valuesShown) {
+        const ui = platform.ui;
+        const el = ui.h;
+        return new Promise(resolve => {
+            let report = first;
+            let dialog = null;
+            const filter = el('input', { type: 'search', value: initialFilter, placeholder: 'Filter by key or user', 'aria-label': 'Filter by key or user', style: { flex: '1', minWidth: '160px' } });
+            const show = el('input', { type: 'checkbox', checked: valuesShown });
+            const summary = el('div', { role: 'status', style: { margin: '10px 0 6px', fontWeight: '600' } });
+            const tbody = el('tbody');
+            const notes = el('div');
+            const days = el('select', { 'aria-label': 'Keep changes for' });
+            const clear = el('button', { type: 'button', class: 'btn btn-danger' }, 'Delete history');
+            const value = state => (!state ? '' : state.value === '' ? '(blank)' : show.checked ? state.value : '********');
+            const cell = text => el('td', { title: text, style: { maxWidth: '170px', overflow: 'hidden', textOverflow: 'ellipsis' } }, text);
+            const update = () => {
+                const shown = filterHistory(report.changes, filter.value);
+                summary.textContent = report.summary(shown.length);
+                tbody.replaceChildren(...shown.map(c => {
+                    const restore = el('button', { type: 'button', class: 'btn', title: 'Put the old value and comment back' }, 'Restore');
+                    restore.addEventListener('click', () => { resolve(c); dialog.close(); });
+                    // First, so that it is visible without scrolling sideways.
+                    return el('tr', null,
+                        el('td', null, c.before && mayEditEntries() ? restore : ''),
+                        cell(c.time), cell(c.who), cell(c.key), cell(c.what), cell(value(c.before)), cell(value(c.after)),
+                        cell(c.before ? c.before.comment : ''), cell(c.after ? c.after.comment : ''));
+                }));
+            };
+            const setBusy = busy => {
+                days.disabled = busy || !mayManageHistory();
+                clear.disabled = busy || !mayManageHistory() || report.days === 0;
+            };
+            const showReport = next => {
+                report = next;
+                const choices = HISTORY_DAYS.includes(report.days) ? HISTORY_DAYS : [report.days, ...HISTORY_DAYS];
+                days.replaceChildren(...choices.map(d => el('option', { value: String(d) }, historyDaysLabel(d))));
+                days.value = String(report.days);
+                notes.replaceChildren(...report.notes.map(n => reportLine(n)));
+                setBusy(false);
+                update();
+            };
+            // Makes a change on the server, and shows the history as it is after that.
+            const change = async call => {
+                setBusy(true);
+                try {
+                    await call();
+                    showReport(await loadHistory());
+                } catch (e) {
+                    toast(`The change history could not be changed: ${e.message || e}`, 'error');
+                    showReport(report);
+                }
+            };
+            filter.addEventListener('input', update);
+            show.addEventListener('change', update);
+            days.addEventListener('change', async () => {
+                const chosen = Number(days.value);
+                const warning = historyShorterWarning(report.days, chosen);
+                if (warning && !(await confirmDialog('Keep changes for', warning, { okLabel: 'Delete', danger: true }))) { days.value = String(report.days); return; }
+                change(() => api.post('/extensions/configmapgroups/history/days', undefined, { params: { days: chosen } }));
+            });
+            clear.addEventListener('click', async () => {
+                if (await confirmDialog('Delete history', HISTORY_CLEAR_WARNING, { okLabel: 'Delete', danger: true })) change(() => api.post('/extensions/configmapgroups/history/_clear'));
+            });
+            showReport(first);
+            const headers = ['', 'Time', 'User', 'Key', 'Change', 'Old value', 'New value', 'Old comment', 'New comment'];
+            dialog = ui.modal({
+                title: 'History',
+                size: 'wide',
+                body: el('div', null, [
+                    el('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'center' } }, filter,
+                        el('label', { style: { display: 'flex', gap: '4px', alignItems: 'center' } }, show, 'Show values')),
+                    summary,
+                    el('div', { style: { overflow: 'auto', maxHeight: '45vh' } },
+                        el('table', { class: 'dt' }, el('thead', null, el('tr', null, headers.map(t => el('th', null, t)))), tbody)),
+                    notes,
+                    ...(mayEditEntries() ? [reportLine(HISTORY_RESTORE)] : []),
+                    el('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'center', marginTop: '12px' } },
+                        el('label', { style: { display: 'flex', gap: '6px', alignItems: 'center', whiteSpace: 'nowrap' } }, 'Keep changes for:', days), clear)
+                ]),
+                onClose: () => resolve(null),
+                buttons: [{ label: 'Close', primary: true }]
+            });
+        });
+    }
+
     function ConfigMapGroupsPanel({ setTasks, setSave, markDirty, markClean }) {
         const [rows, setRows] = useState([]);
         const [groups, setGroups] = useState([]);
@@ -809,6 +977,7 @@ export function register(platform) {
         const canEditEntries = mayEditEntries();
         const canShowUsages = mayShowUsages();
         const canCheckEntries = mayCheckEntries();
+        const canShowHistory = mayShowHistory();
         const [dropTarget, setDropTarget] = useState(null);
         const loadedRef = useRef('');
         const loadedLayoutRef = useRef('');
@@ -930,6 +1099,7 @@ export function register(platform) {
                 taskButton('Rename Key', 'edit', () => renameKey(), { group: TASK_GROUP, task: 'doRenameKey', disabled: busy || phase !== 'ready' || !canEditEntries }),
                 taskButton('Where Used', 'search', () => showUsages(), { group: TASK_GROUP, task: 'doShowUsages', disabled: busy || phase !== 'ready' }),
                 taskButton('Missing / Unused', 'search', () => checkEntries(), { group: TASK_GROUP, task: 'doCheckEntries', disabled: busy || phase !== 'ready' }),
+                taskButton('History', 'clock', () => showHistory(), { group: TASK_GROUP, task: 'doShowHistory', disabled: busy || phase !== 'ready' }),
                 taskButton('Import Into Group', 'import', () => importIntoGroup(selectedRef.current), { group: TASK_GROUP, task: 'doImportIntoGroup', disabled: phase !== 'ready' || !canEditEntries }),
                 taskButton('Export Group', 'export', () => exportGroup(selectedRef.current), { group: TASK_GROUP, task: 'doExportGroup', disabled: phase !== 'ready' }),
                 taskButton('Export All Groups', 'export', () => exportAllGroups(), { group: TASK_GROUP, task: 'doExportAllGroups', disabled: phase !== 'ready' })
@@ -1042,6 +1212,35 @@ export function register(platform) {
             } finally {
                 if (mounted.current) setBusy(false);
             }
+        }
+
+        // Shows who changed which entry and when. With one entry ticked, the dialog starts with the
+        // changes of that entry. A restored value is stored on Save, like every other change.
+        async function showHistory() {
+            const ticked = stateRef.current.rows.filter(r => checkedRef.current.has(r._id));
+            let report;
+            setBusy(true);
+            try {
+                report = await loadHistory();
+            } catch (e) {
+                toast(`Could not load the change history: ${e.message || e}`, 'error');
+                return;
+            } finally {
+                if (mounted.current) setBusy(false);
+            }
+            if (!mounted.current) return;
+            const change = await historyDialog(report, ticked.length === 1 ? ticked[0].savedKey || ticked[0].key : '', showValuesRef.current);
+            if (!change || !mounted.current || !mayEditEntries()) return;
+            const { rows: current, groups: currentGroups } = stateRef.current;
+            const plan = restorePlan(current, currentGroups, change);
+            if (plan.problem) { toast(plan.problem, 'warn'); return; }
+            const row = plan.added ? { ...plan.row, _id: nextId++ } : plan.row;
+            setRows(rs => (plan.added ? [...rs, row] : rs.map(r => (r._id === row._id ? { ...r, value: row.value, comment: row.comment } : r))));
+            setSelectedGroup(g => (g === ALL || (g === NONE ? !row.group : g === row.group) ? g : ALL));
+            setFilter(f => (row.key.toLowerCase().includes(f.trim().toLowerCase()) ? f : ''));
+            setChecked(new Set([row._id]));
+            dirty();
+            toast(`Restored "${row.key}" as it was before ${change.time}. Click Save to store the change.`);
         }
 
         // Exports what the tab shows (unsaved edits included) for one group, the
@@ -1332,6 +1531,7 @@ export function register(platform) {
                     h('button', { className: 'btn', title: 'Give the ticked entry another key, and show the places that use the old one', onClick: renameKey, disabled: checked.size !== 1 || busy || !canEditEntries }, 'Rename key'),
                     h('button', { className: 'btn', title: 'Show the channels, scripts, code templates and alerts that use the ticked entries', onClick: showUsages, disabled: !checked.size || busy || !canShowUsages }, 'Where used'),
                     h('button', { className: 'btn', title: "Check all entries: show keys that are used but don't exist, and entries that nothing seems to use", onClick: checkEntries, disabled: busy || !canCheckEntries }, 'Missing / unused'),
+                    h('button', { className: 'btn', title: 'Show who changed which entry and when, and restore an old value. With one entry ticked, its changes are shown first', onClick: showHistory, disabled: busy || !canShowHistory }, 'History'),
                     h('button', { className: 'btn', title: 'Import a .cmgroup or .properties file into this group', disabled: !canEditEntries, onClick: () => importIntoGroup(selectedGroup) }, 'Import'),
                     h('button', { className: 'btn', title: 'Export the entries shown in this group to a .cmgroup file', onClick: () => exportGroup(selectedGroup) }, 'Export'),
                     moveSelect),

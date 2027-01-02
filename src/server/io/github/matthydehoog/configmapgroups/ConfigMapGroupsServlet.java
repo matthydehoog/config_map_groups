@@ -11,6 +11,7 @@ import java.util.TreeMap;
 
 import javax.servlet.http.HttpServletRequest;
 import javax.ws.rs.core.Context;
+import javax.ws.rs.core.Response;
 import javax.ws.rs.core.SecurityContext;
 
 import org.apache.logging.log4j.LogManager;
@@ -60,6 +61,50 @@ public class ConfigMapGroupsServlet extends MirthServlet implements ConfigMapGro
     @Override
     public String checkEntries(Set<String> keys) {
         return search(keys, true);
+    }
+
+    @Override
+    public String getHistory() {
+        try {
+            return tracker().read();
+        } catch (MirthApiException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new MirthApiException(e);
+        }
+    }
+
+    @Override
+    public void setHistoryDays(int days) {
+        if (days < ConfigMapHistory.NO_LIMIT || days > ConfigMapHistory.MAX_DAYS) {
+            throw new MirthApiException(Response.Status.BAD_REQUEST);
+        }
+        try {
+            tracker().setDays(days);
+        } catch (MirthApiException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new MirthApiException(e);
+        }
+    }
+
+    @Override
+    public void clearHistory() {
+        try {
+            tracker().clear();
+        } catch (MirthApiException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new MirthApiException(e);
+        }
+    }
+
+    private static HistoryTracker tracker() {
+        HistoryTracker tracker = HistoryTracker.getInstance();
+        if (tracker == null) {
+            throw new MirthApiException("The change history is not running. The server log says why.");
+        }
+        return tracker;
     }
 
     private String search(Set<String> keys, boolean check) {

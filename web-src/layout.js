@@ -585,3 +585,78 @@ export function renameConsequences(usedKey, currentKey, used) {
         ] : [])
     ];
 }
+
+export const HISTORY_UNKNOWN = "Unknown: the change was not saved through OIE's API, so the server can't tell who made it. The time is when it was noticed.";
+export const HISTORY_OFF = 'No history is kept. Choose how long to keep changes to turn it on.';
+export const HISTORY_RESTORE = 'Restore puts the old value and comment back in the tab. Click Save afterwards to store them.';
+export const HISTORY_CLEAR_WARNING = 'This deletes all changes, with their old values. New changes are still kept. Continue?';
+/** The choices for how long changes are kept, in days: -1 is no limit, 0 is off. */
+export const HISTORY_DAYS = [30, 90, 365, -1, 0];
+
+export function historyDaysLabel(days) {
+    return days === 0 ? "Don't keep history" : days < 0 ? 'No time limit' : days === 365 ? '1 year' : `${days} days`;
+}
+
+/** The question before changes are deleted by keeping them shorter, or null if nothing can get lost. */
+export function historyShorterWarning(from, to) {
+    if (to === 0) return 'This deletes the whole change history, and new changes are no longer kept. Continue?';
+    return to > 0 && (from < 0 || to < from) ? `This deletes all changes older than ${historyDaysLabel(to)}. Continue?` : null;
+}
+
+/**
+ * Turns the server's change history into what the History dialog shows. The same rules and wording
+ * as the Swing tab (ChangeHistory.java). formatTime turns milliseconds into text. Returns { days,
+ * changes, notes, summary(shown) }; each change is { time, who, key, what, before, after, group },
+ * where before and after are { value, comment }, or null when the entry didn't exist.
+ */
+export function historyReport(raw, formatTime) {
+    const data = (typeof raw === 'string' ? JSON.parse(raw) : raw) || {};
+    const how = { RESTORE: ' (server restore)', OTHER: ' (script or extension)', OFFLINE: ' (server was off)' };
+    const state = s => (s ? { value: s[0], comment: s[1] } : null);
+    const what = (before, after) => {
+        if (!before) return 'Added';
+        if (!after) return 'Removed';
+        const value = before.value !== after.value;
+        const comment = before.comment !== after.comment;
+        return value && comment ? 'Value and comment changed' : value ? 'Value changed' : 'Comment changed';
+    };
+    const changes = (data.changes || []).map(c => {
+        const before = state(c.old);
+        const after = state(c.new);
+        return { time: formatTime(c.time), who: (c.user ?? 'Unknown') + (how[c.source] || ''), key: c.key, what: what(before, after), before, after, group: c.group ?? null };
+    });
+    const all = changes.length;
+    return {
+        days: data.days,
+        changes,
+        notes: [
+            ...((data.changes || []).some(c => (c.user ?? null) === null) ? [HISTORY_UNKNOWN] : []),
+            ...(data.trimmed > 0 ? [`There were too many changes to keep all of them, so changes up to ${formatTime(data.trimmed)} can be missing.`] : []),
+            ...(data.unreadable > 0 ? [`${data.unreadable === 1 ? '1 change' : `${data.unreadable} changes`} can't be read, because the server's encryption key was replaced.`] : [])
+        ],
+        summary: shown => (data.days === 0 ? HISTORY_OFF
+            : `${all === 0 ? 'No changes' : shown < all ? `Showing ${shown} of ${all} changes` : all === 1 ? '1 change' : `${all} changes`} since ${formatTime(data.since)}.`)
+    };
+}
+
+/** The changes whose key or user contains the text. */
+export function filterHistory(changes, filter) {
+    const text = filter.trim().toLowerCase();
+    return changes.filter(c => c.key.toLowerCase().includes(text) || c.who.toLowerCase().includes(text));
+}
+
+/**
+ * What restoring the value from before a change does to the rows of the tab. Returns { problem }
+ * when it can't be done, or { row, added }: the restored row, which is new when added is true.
+ */
+export function restorePlan(rows, groups, change) {
+    const row = rows.find(r => r.key === change.key);
+    const { value, comment } = change.before;
+    if (row) {
+        if (row.value === value && row.comment === comment) return { problem: `"${change.key}" already has this value and comment.` };
+        return { row: { ...row, value, comment }, added: false };
+    }
+    const problem = renameProblem(change.key, rows.map(r => r.key));
+    if (problem) return { problem: `"${change.key}" can't be restored. ${problem}` };
+    return { row: { key: change.key, value, comment, group: groups.includes(change.group) ? change.group : null, propKey: null, prop: null }, added: true };
+}

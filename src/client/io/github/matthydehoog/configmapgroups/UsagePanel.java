@@ -111,7 +111,7 @@ class UsagePanel extends JPanel {
         return text.isEmpty() || text.regionMatches(true, 0, "<html", 0, 5) ? null : text;
     }
 
-    private static class PlainTextRenderer extends DefaultTableCellRenderer {
+    static class PlainTextRenderer extends DefaultTableCellRenderer {
         PlainTextRenderer() {
             putClientProperty("html.disable", Boolean.TRUE);
         }

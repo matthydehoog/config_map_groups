@@ -14,3 +14,4 @@ mkdir -p "$OUT"
 javac --release 17 -proc:none -d "$OUT" -cp "$CP" $(find "$HERE/src/shared" "$HERE/src/server" "$HERE/src/client" "$HERE/test" -name '*.java')
 java -cp "$OUT:$CP" io.github.matthydehoog.configmapgroups.GroupLayoutTest
 java -cp "$OUT:$CP" io.github.matthydehoog.configmapgroups.UsageFinderTest
+java -cp "$OUT:$CP" io.github.matthydehoog.configmapgroups.ConfigMapHistoryTest
