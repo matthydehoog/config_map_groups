@@ -5,7 +5,8 @@ import {
     rowsToPropertiesFile, exportHeader, propsToObject, layoutFromProps, layoutToProps, mapToRows, rowsToMap, validateRows, fingerprint, isValidGroupName,
     parsePropertiesFile, groupFromHeader, GROUP_FILE_MARKER, isGroupFile,
     readLayoutLenient, layoutFingerprint, changedElsewhereWarning, exportFileName, uniqueFileNames, allGroupFiles, zipFiles, importPlan, usageReport, checkReport,
-    renameProblem, renameHint, renameConsequences
+    renameProblem, renameHint, renameConsequences,
+    historyReport, filterHistory, restorePlan, historyShorterWarning, HISTORY_UNKNOWN, HISTORY_OFF
 } from '../../web-src/layout.js';
 
 const CP = 'com.mirth.connect.util.ConfigurationProperty';
@@ -343,6 +344,44 @@ assert.ok(texts(registered.component(ctx)).includes('Loading…'));
         if (e.code === 'ENOENT') console.log('unzip not installed: zip contents not checked');
         else throw e;
     }
+}
+
+// The change history: the same rules and wording as the Swing tab (ConfigMapHistoryTest.java).
+{
+    const T = time => `T${time}`;
+    const report = historyReport(JSON.stringify({
+        days: 365, since: 1, trimmed: 0, unreadable: 1,
+        changes: [
+            { time: 5, user: null, source: 'OFFLINE', key: 'host', old: ['b', ''], new: ['c', 'x'] },
+            { time: 4, user: 'jane', source: 'RESTORE', key: 'host', old: ['a', ''], new: ['b', ''] },
+            { time: 3, user: 'admin', source: 'SAVE', key: 'password', old: ['s', 'db'], new: null, group: 'Database' },
+            { time: 3, user: 'admin', source: 'SAVE', key: 'new', old: null, new: ['', ''] }
+        ]
+    }), T);
+    assert.deepEqual(report.changes.map(c => `${c.time} ${c.who} ${c.key}: ${c.what}`), [
+        'T5 Unknown (server was off) host: Value and comment changed',
+        'T4 jane (server restore) host: Value changed',
+        'T3 admin password: Removed',
+        'T3 admin new: Added'
+    ]);
+    assert.deepEqual(report.notes, [HISTORY_UNKNOWN, "1 change can't be read, because the server's encryption key was replaced."]);
+    assert.equal(report.summary(4), '4 changes since T1.');
+    assert.equal(report.summary(1), 'Showing 1 of 4 changes since T1.');
+    assert.equal(historyReport({ days: 0, changes: [] }, T).summary(0), HISTORY_OFF);
+    assert.equal(filterHistory(report.changes, ' HOST ').length, 2);
+    assert.equal(filterHistory(report.changes, 'jane').length, 1);
+    assert.equal(historyShorterWarning(30, -1), null);
+    assert.match(historyShorterWarning(-1, 30), /older than 30 days/);
+
+    const rows = [{ _id: 1, key: 'host', value: 'c', comment: 'x', group: 'Web' }];
+    const [offline, , removed] = report.changes;
+    assert.deepEqual(restorePlan(rows, ['Web'], offline).row, { _id: 1, key: 'host', value: 'b', comment: '', group: 'Web' });
+    assert.match(restorePlan([{ key: 'host', value: 'b', comment: '' }], [], offline).problem, /already has/);
+    const added = restorePlan(rows, ['Web', 'Database'], removed);
+    assert.ok(added.added);
+    assert.equal(added.row.group, 'Database');
+    assert.equal(restorePlan(rows, ['Web'], removed).row.group, null, 'the group is gone');
+    assert.match(restorePlan([{ key: 'PASSWORD', value: '', comment: '' }], [], removed).problem, /upper and lower case/);
 }
 
 console.log('All web panel checks passed.');

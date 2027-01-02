@@ -100,7 +100,12 @@ class ImportPreviewPanel extends JPanel {
     }
 
     private String shown(String value) {
-        return value.isEmpty() ? BLANK : showValues.isSelected() ? value : MASK;
+        return shown(value, showValues.isSelected());
+    }
+
+    /** A value as the dialogs show it: a blank one is visible as such, also when values are masked. */
+    static String shown(String value, boolean showValues) {
+        return value.isEmpty() ? BLANK : showValues ? value : MASK;
     }
 
     private class PreviewTableModel extends AbstractTableModel {
