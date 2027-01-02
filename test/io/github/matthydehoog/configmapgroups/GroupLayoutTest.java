@@ -49,6 +49,17 @@ public class GroupLayoutTest {
         check(GroupExport.groupFromHeader(GroupExport.headerComment(null, true)) == null, "whole-map export names no group");
         check(GroupExport.groupFromHeader(null) == null, "no header names no group");
 
+        // Renaming a key: the same cases and wording as the web test.
+        List<String> others = List.of("db_host", "", "Port");
+        check(KeyRename.problem("db_server", others) == null, "a new key is allowed");
+        check("Enter a key.".equals(KeyRename.problem(" ", others)), "a blank key is refused");
+        check("An entry with the key \"db_host\" already exists.".equals(KeyRename.problem("db_host", others)), "an existing key is refused");
+        check("The key \"Port\" already exists and differs only in upper and lower case.".equals(KeyRename.problem("PORT", others)), "a key that differs in case is refused");
+        check(KeyRename.hint("db-host_2") == null, "a template can read this key");
+        check(KeyRename.hint("db.host") != null && KeyRename.hint("2nd") != null && KeyRename.hint("db host") != null, "a template can't read these keys");
+        check(KeyRename.consequences("a", "a", false).isEmpty() && KeyRename.consequences("a", "a", true).size() == 2, "places are only mentioned when there are any");
+        check(KeyRename.consequences("a", "b", false).get(0).contains("still called \"a\""), "a rename that isn't saved yet is mentioned");
+
         // Group export files: round trip through our reader, and the built-in Import Map refuses them.
         java.util.List<String[]> entries = java.util.List.of(
                 new String[] { "db host", "jdbc:x=1;y:2", "line one\nline two" },

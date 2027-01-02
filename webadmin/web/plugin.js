@@ -562,6 +562,33 @@ function checkReport(groups, raw) {
     };
 }
 
+const RENAME_KEPT = 'The value, comment and group stay the same. Click Save afterwards to store the new key.';
+
+/** Why an entry can't get this key, or null if it can. The same rules and wording as the Swing tab (KeyRename.java). */
+function renameProblem(newKey, otherKeys) {
+    if (newKey.trim() === '') return 'Enter a key.';
+    if (otherKeys.includes(newKey)) return `An entry with the key "${newKey}" already exists.`;
+    // The Swing Administrator shows only one of two keys that differ in case, and loses the other on save.
+    const other = otherKeys.find(k => k.toLowerCase() === newKey.toLowerCase());
+    return other === undefined ? null : `The key "${other}" already exists and differs only in upper and lower case.`;
+}
+
+/** Something to know about a key that is allowed, or null. With a name like this, OIE leaves ${name} as it is. */
+function renameHint(newKey) {
+    return newKey.trim() === '' || /^[A-Za-z_][A-Za-z0-9_-]*$/.test(newKey) ? null : "${...} can't read a key like this. Only scripts can, with $cfg('...').";
+}
+
+/** What the rename means for the places that were found. usedKey is the key they use now. */
+function renameConsequences(usedKey, currentKey, used) {
+    return [
+        ...(usedKey !== currentKey ? [`On the server this entry is still called "${usedKey}", so these are the places that use that key.`] : []),
+        ...(used ? [
+            "The places below are not changed. After you save, they don't find the entry until you change the key there too.",
+            'Missing / Unused shows which places still use the old key.'
+        ] : [])
+    ];
+}
+
 // ---- web-src/panel.js ----
 // Config Map Groups tab for the OIE web administrator (Web Support plugin).
 // Plain JavaScript (no build step): React comes from platform.React and the
@@ -697,26 +724,74 @@ export function register(platform) {
         });
     }
 
-    // The Where used dialog: every place that uses the chosen entries.
-    function usageDialog(keys, report) {
-        const ui = platform.ui;
-        const el = ui.h;
+    // What the Where used and the Rename key dialog show: every place that uses the chosen entries.
+    function usageBody(keys, report) {
         const showKey = keys.length > 1;
         const table = (rows, withKey) => reportTable(rows, withKey ? KEY_COLUMNS : PLACE_COLUMNS);
         const line = reportLine;
-        ui.modal({
+        return [
+            line(report.summary, { fontWeight: '600' }),
+            ...report.warnings.map(w => line(w)),
+            ...(report.rows.length ? [table(report.rows, showKey)] : []),
+            ...(report.possible ? [line(USAGE_POSSIBLE)] : []),
+            ...(report.otherMaps ? [line(USAGE_OTHER_MAPS)] : []),
+            ...(report.unresolved.length ? [line(USAGE_UNRESOLVED, { marginTop: '16px' }), table(report.unresolved, false)] : []),
+            line(USAGE_SEARCHED, { marginTop: '12px' })
+        ];
+    }
+
+    function usageDialog(keys, report) {
+        platform.ui.modal({
             title: 'Where used',
             size: 'wide',
-            body: el('div', null, [
-                line(report.summary, { fontWeight: '600' }),
-                ...report.warnings.map(w => line(w)),
-                ...(report.rows.length ? [table(report.rows, showKey)] : []),
-                ...(report.possible ? [line(USAGE_POSSIBLE)] : []),
-                ...(report.otherMaps ? [line(USAGE_OTHER_MAPS)] : []),
-                ...(report.unresolved.length ? [line(USAGE_UNRESOLVED, { marginTop: '16px' }), table(report.unresolved, false)] : []),
-                line(USAGE_SEARCHED, { marginTop: '12px' })
-            ]),
+            body: platform.ui.h('div', null, usageBody(keys, report)),
             buttons: [{ label: 'Close', primary: true }]
+        });
+    }
+
+    // The Rename key dialog: asks for the new key, and shows the places that use the old one.
+    // report is null when those are not known; notSearched then says why. Resolves with the new
+    // key, or null when cancelled.
+    function renameDialog(currentKey, usedKey, otherKeys, report, notSearched) {
+        const ui = platform.ui;
+        const el = ui.h;
+        return new Promise(resolve => {
+            const input = el('input', { type: 'text', value: currentKey, 'aria-label': 'New key', style: { flex: '1', minWidth: '160px' } });
+            const message = el('div', { role: 'status', style: { minHeight: '1.5em', margin: '4px 0', overflowWrap: 'anywhere' } });
+            const newKey = () => input.value.trim();
+            const problem = () => renameProblem(newKey(), otherKeys);
+            const update = () => { message.textContent = problem() || renameHint(newKey()) || ''; };
+            // False keeps the dialog open.
+            const rename = () => {
+                if (problem()) { update(); input.focus(); return false; }
+                resolve(newKey() === currentKey ? null : newKey());
+                return true;
+            };
+            input.addEventListener('input', update);
+            update();
+            const dialog = ui.modal({
+                title: 'Rename key',
+                size: 'wide',
+                body: el('div', null, [
+                    el('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'center' } },
+                        el('span', { style: { overflowWrap: 'anywhere' } }, `Rename "${currentKey}" to:`), input),
+                    message,
+                    reportLine(RENAME_KEPT),
+                    ...renameConsequences(usedKey, currentKey, !!report && report.rows.length > 0).map(l => reportLine(l)),
+                    ...(report ? usageBody([usedKey], report) : [reportLine(notSearched)])
+                ]),
+                onClose: () => resolve(null),
+                buttons: [
+                    { label: 'Cancel', onClick: () => { resolve(null); } },
+                    { label: 'Rename', primary: true, onClick: rename }
+                ]
+            });
+            input.addEventListener('keydown', e => {
+                if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229) return;
+                e.preventDefault();
+                if (rename()) dialog.close();
+            });
+            input.select();
         });
     }
 
@@ -773,7 +848,8 @@ export function register(platform) {
                     toast(`${e.message} All entries are shown as ungrouped.`, 'warn');
                     layout = { groups: [], assignments: {} };
                 }
-                const nextRows = withIds(mapToRows(rawMap, layout.assignments));
+                // savedKey: the key the entry has on the server, which channels use until a rename is saved.
+                const nextRows = withIds(mapToRows(rawMap, layout.assignments)).map(r => ({ ...r, savedKey: r.key }));
                 loadedRef.current = fingerprint(nextRows);
                 loadedLayoutRef.current = layoutFingerprint(layout);
                 setRows(nextRows);
@@ -825,6 +901,8 @@ export function register(platform) {
                     await api.server.setConfigurationMap(rowsToMap(current));
                     mapSaved = true;
                     loadedRef.current = fingerprint(current);
+                    const sentKeys = new Map(current.map(r => [r._id, r.key]));
+                    setRows(rs => rs.map(r => (sentKeys.has(r._id) ? { ...r, savedKey: sentKeys.get(r._id) } : r)));
                 }
                 await api.extensions.setProperties(PLUGIN_NAME, props);
                 loadedLayoutRef.current = layoutFingerprint(readLayoutLenient(props));
@@ -849,6 +927,7 @@ export function register(platform) {
                 taskButton('Refresh', 'refresh', () => refresh(), { group: TASK_GROUP, task: 'doRefresh', disabled: busy }),
                 taskButton('Save', 'save', () => save(), { group: TASK_GROUP, task: 'doSave', primary: true, disabled: busy || phase !== 'ready' }),
                 taskButton('New Group', 'plus', () => newGroup(), { group: TASK_GROUP, task: 'doNewGroup', disabled: phase !== 'ready' || !canEdit }),
+                taskButton('Rename Key', 'edit', () => renameKey(), { group: TASK_GROUP, task: 'doRenameKey', disabled: busy || phase !== 'ready' || !canEditEntries }),
                 taskButton('Where Used', 'search', () => showUsages(), { group: TASK_GROUP, task: 'doShowUsages', disabled: busy || phase !== 'ready' }),
                 taskButton('Missing / Unused', 'search', () => checkEntries(), { group: TASK_GROUP, task: 'doCheckEntries', disabled: busy || phase !== 'ready' }),
                 taskButton('Import Into Group', 'import', () => importIntoGroup(selectedRef.current), { group: TASK_GROUP, task: 'doImportIntoGroup', disabled: phase !== 'ready' || !canEditEntries }),
@@ -902,6 +981,37 @@ export function register(platform) {
             setRows(rs => rs.map(r => (r.group === name ? { ...r, group: null } : r)));
             setSelectedGroup(NONE);
             dirty();
+        }
+
+        // Gives the ticked entry another key. The dialog also shows the places that use the old key;
+        // those are not changed. Like every other change, the rename is stored on Save.
+        async function renameKey() {
+            if (!mayEditEntries()) return;
+            const ticked = stateRef.current.rows.filter(r => checkedRef.current.has(r._id));
+            if (ticked.length !== 1 || ticked[0].key.trim() === '') { toast('Tick one entry to rename.', 'warn'); return; }
+            const row = ticked[0];
+            const usedKey = row.savedKey || row.key;
+            let report = null;
+            let notSearched = "Your role can't see where entries are used. Places that use the old key are not changed.";
+            if (mayShowUsages()) {
+                setBusy(true);
+                try {
+                    report = usageReport([usedKey], await api.post('/extensions/configmapgroups/usages', { string: [usedKey] }, { wrapKey: 'set', accept: 'text/plain' }));
+                } catch (e) {
+                    notSearched = `Could not search where "${usedKey}" is used: ${e.message || e}. Places that use it are not changed.`;
+                } finally {
+                    if (mounted.current) setBusy(false);
+                }
+                if (!mounted.current) return;
+            }
+            const otherKeys = stateRef.current.rows.filter(r => r._id !== row._id).map(r => r.key);
+            const key = await renameDialog(row.key, usedKey, otherKeys, report, notSearched);
+            if (key === null || !mounted.current) return;
+            setRows(rs => rs.map(r => (r._id === row._id ? { ...r, key } : r)));
+            // The filter can be on the old key.
+            setFilter(f => (key.toLowerCase().includes(f.trim().toLowerCase()) ? f : ''));
+            dirty();
+            toast(`Renamed "${row.key}" to "${key}". Click Save to store the change.`);
         }
 
         // Shows where the ticked entries are used. The server searches what is saved there.
@@ -1219,6 +1329,7 @@ export function register(platform) {
                         h('input', { type: 'checkbox', checked: showValues, onChange: e => setShowValues(e.target.checked) }), 'Show values'),
                     h('button', { className: 'btn', onClick: addEntry, disabled: !canEditEntries }, '+ Add'),
                     h('button', { className: 'btn', onClick: removeChecked, disabled: !checked.size || !canEditEntries }, 'Remove'),
+                    h('button', { className: 'btn', title: 'Give the ticked entry another key, and show the places that use the old one', onClick: renameKey, disabled: checked.size !== 1 || busy || !canEditEntries }, 'Rename key'),
                     h('button', { className: 'btn', title: 'Show the channels, scripts, code templates and alerts that use the ticked entries', onClick: showUsages, disabled: !checked.size || busy || !canShowUsages }, 'Where used'),
                     h('button', { className: 'btn', title: "Check all entries: show keys that are used but don't exist, and entries that nothing seems to use", onClick: checkEntries, disabled: busy || !canCheckEntries }, 'Missing / unused'),
                     h('button', { className: 'btn', title: 'Import a .cmgroup or .properties file into this group', disabled: !canEditEntries, onClick: () => importIntoGroup(selectedGroup) }, 'Import'),
