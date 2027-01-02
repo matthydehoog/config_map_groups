@@ -54,6 +54,9 @@ public class ConfigMapGroupsService implements ServicePlugin {
     /** Where entries are used, see ConfigMapGroupsServletInterface. */
     static final String OPERATION_FIND_USAGES = "findConfigMapGroupsUsages";
 
+    /** Missing and unused entries, see ConfigMapGroupsServletInterface. */
+    static final String OPERATION_CHECK_ENTRIES = "checkConfigMapGroupsEntries";
+
     /** Task pane key of the "Config Map Groups" settings tab (settings_ + tab name). */
     static final String TASK_GROUP = TaskConstants.SETTINGS_KEY_PREFIX + "Config Map Groups";
 
@@ -76,9 +79,9 @@ public class ConfigMapGroupsService implements ServicePlugin {
                 new String[] { ExtensionServletInterface.OPERATION_PLUGIN_PROPERTIES_SET },
                 tasks(TaskConstants.SETTINGS_SAVE, "doNewGroup", "doRenameGroup", "doDeleteGroup", "doMoveEntries", "doImportIntoGroup"));
         ExtensionPermission usage = new ExtensionPermission(PLUGIN_NAME, PERMISSION_USAGE,
-                "Shows where configuration map entries are used, with the matching lines from channels, code templates, global scripts, alerts and mail settings.",
-                new String[] { OPERATION_FIND_USAGES },
-                tasks("doShowUsages"));
+                "Shows where configuration map entries are used, and which are missing or unused, with the matching lines from channels, code templates, global scripts, alerts and mail settings.",
+                new String[] { OPERATION_FIND_USAGES, OPERATION_CHECK_ENTRIES },
+                tasks("doShowUsages", "doCheckEntries"));
         return new ExtensionPermission[] { view, save, usage };
     }
 

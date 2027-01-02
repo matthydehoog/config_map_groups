@@ -32,6 +32,7 @@ public class UsageFinderTest {
         scan("costs $5 and 'configuration'");
         scan(null);
         keys();
+        check();
 
         // An unfinished string or a very long one must not hang or overflow.
         scan("$cfg('" + "x".repeat(200000), "?");
@@ -97,7 +98,7 @@ public class UsageFinderTest {
             equal(report.summary(), "1 of 2 entries are used, in 4 places.");
             equal(report.unusedKeys(), List.of("b"));
             equal(report.readsOtherMaps(), true);
-            equal(report.warnings().size(), 1);
+            equal(report.warnings.size(), 1);
             equal(report.usages.get(2).location, "Subject (disabled)");
             report = new UsageReport(List.of("a"), "{\"usages\":[{\"key\":\"a\",\"location\":\"Source\",\"line\":4,\"through\":\"isOn\"},{\"key\":\"a\",\"location\":\"\",\"pattern\":\"a*\"}]}");
             equal(report.summary(), "\"a\" is used in 1 place, and possibly in 1 more.");
@@ -152,6 +153,81 @@ public class UsageFinderTest {
         equal(finder.usages.size(), 1);
         equal(finder.usages.get(0).get("name") + " " + finder.usages.get(0).get("through") + " " + finder.usages.get(0).get("text"), "Deploy cfgOr cfgOr('a', 1)");
         equal(finder.unresolved.size(), 0);
+    }
+
+    /** The check of the whole map: = is missing, ? is possibly missing, and then what was found for the unused keys. */
+    private static void check() {
+        checkScript("$cfg('a'); $cfg('gone'); configurationMap.get('gone'); configurationMap.gone2;", "=gone", "=gone2");
+        // $('name') is only missing when nothing puts the name in another map.
+        checkScript("$('a'); $('x')", "?x");
+        checkScript("$c('x', 1); $('x')");
+        checkScript("$c('x'); $('x')", "?x");
+        checkScript("globalMap.put(\"x\", 1); $('x'); $(name)");
+        checkScript("function put(k, v) { channelMap.put('pre_' + k, v); }\nput('x', 1); $('pre_x'); $('pre_y')", "?pre_y");
+        checkScript("// channelMap.put('x', 1)\n$('x')", "?x");
+        checkScript("$('message'); $('d1'); $('originalFilename')");
+        // A name in another map doesn't help $cfg, but an entry a script makes does.
+        checkScript("$c('x', 1); $cfg('x')", "=x");
+        checkScript("$cfg('x', 1); $cfg('x')");
+        // Through helpers and with a part of the key.
+        checkScript("function get(k) { return $cfg(k); }\nget('x'); get('a')", "=x");
+        checkScript("$cfg('site_' + name); $cfg('a' + name); $('other_' + name)", "=site_*");
+        checkScript("$cfg(k || '')");
+        // Comments and JavaScript's own ${} and $name aren't lookups of an entry.
+        checkScript("// $cfg('x') $('x')\nvar s = `${x} $y`; maps.get('z'); var $q = $w;");
+
+        UsageFinder finder = new UsageFinder(Set.of("a", "b", "c", "db_1", "e"));
+        finder.channel("One", true, "<channel><sourceConnector><transportName>Database Reader</transportName><properties><url>http://${a}/${x}</url>"
+                + "<select>SELECT id FROM t WHERE ${y} &lt; 1</select><update>UPDATE t SET done = 1 WHERE id = ${id} AND ${z}</update></properties>"
+                + "<transformer><elements><com.mirth.MapperStep><name>m</name><variable>mapped</variable><mapping>msg['${no}']</mapping><scope>CHANNEL</scope></com.mirth.MapperStep>"
+                + "<com.mirth.MapperStep><name>g</name><variable>everywhere</variable><mapping>1</mapping><scope>GLOBAL</scope></com.mirth.MapperStep></elements></transformer></sourceConnector>"
+                + "<destinationConnectors><connector><name>Out</name><properties><template>#set($local = 1)${local} ${mapped} ${Out} {\"$ref\": \"#\"} $!{w} ${maps.get('v')}</template></properties><enabled>true</enabled></connector>"
+                + "<connector><name>Off</name><properties><host>${b}</host><port>${off}</port></properties><enabled>false</enabled></connector></destinationConnectors>"
+                + "<deployScript>// $cfg(&apos;c&apos;)\n$cfg(&apos;db_&apos; + n)</deployScript></channel>");
+        finder.channel("Two", true, "<channel><sourceConnector><transportName>HTTP Listener</transportName><properties><x>${everywhere} ${mapped} ${url}</x></properties></sourceConnector></channel>");
+        finder.alert("Down", true, "<alertModel><actionGroups><subject>${errorType} ${everywhere} ${nope}</subject></actionGroups></alertModel>");
+        finder.check();
+        equal(missing(finder), List.of("?mapped", "?nope", "?off", "?v", "?w", "?x", "?y", "?z"));
+        equal(finder.missing.get(0).get("name"), "Two");
+        List<String> unused = new ArrayList<String>();
+        for (Map<String, Object> entry : finder.unused) {
+            unused.add(entry.get("key") + " " + entry.get("found") + (entry.containsKey("pattern") ? " " + entry.get("pattern") : ""));
+        }
+        equal(unused, List.of("e nowhere", "c comment", "b disabled", "db_1 possible db_*"));
+
+        try {
+            String json = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(Map.of("missing", finder.missing, "unused", finder.unused, "notRead", List.of("X")));
+            CheckReport report = new CheckReport(Map.of("a", "", "b", "G", "c", "", "db_1", "", "e", ""), json);
+            equal(report.summary(), "Checked 5 entries: 0 missing, 8 possibly missing and 4 possibly unused.");
+            equal(String.join("|", report.unused.get(2)), "b|G|Only in disabled parts");
+            equal(report.unused.get(3)[2], "Only possibly used: db_*");
+            equal(report.warnings.size(), 1);
+            report = new CheckReport(Map.of("a", ""), "{\"missing\":[{\"key\":\"s_*\",\"location\":\"Source\",\"pattern\":\"s_*\"},{\"key\":\"s_*\"}]}");
+            equal(report.summary() + report.missing.get(0).location + report.hasPart, "Checked 1 entry: 1 missing, 0 possibly missing and 0 possibly unused.Sourcetrue");
+            equal(new CheckReport(Map.of("a", ""), "{}").summary(), "Checked 1 entry: nothing is missing, and every entry is used.");
+        } catch (java.io.IOException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private static void checkScript(String script, String... expected) {
+        UsageFinder finder = new UsageFinder(Set.of("a"));
+        finder.globalScript("Deploy", script);
+        finder.check();
+        if (!missing(finder).equals(List.of(expected))) {
+            throw new AssertionError(script + "\nexpected " + List.of(expected) + "\n but was " + missing(finder));
+        }
+    }
+
+    private static List<String> missing(UsageFinder finder) {
+        List<String> missing = new ArrayList<String>();
+        for (Map<String, Object> usage : finder.missing) {
+            String key = (Boolean.TRUE.equals(usage.get("otherMaps")) ? "?" : "=") + usage.get("key");
+            if (!missing.contains(key)) {
+                missing.add(key);
+            }
+        }
+        return missing;
     }
 
     private static void find(String script, String... expected) {

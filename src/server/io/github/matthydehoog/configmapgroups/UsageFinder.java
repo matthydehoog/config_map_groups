@@ -10,6 +10,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import javax.xml.parsers.DocumentBuilderFactory;
 
@@ -19,7 +22,8 @@ import org.xml.sax.InputSource;
 
 /**
  * Collects where configuration map entries are used: give it each channel, script, code template
- * and alert, and it keeps the lookups of the keys it was made for.
+ * and alert, and it keeps the lookups of the keys it was made for. With check() it also keeps the
+ * lookups of keys that don't exist, and tells which of its keys nothing uses.
  *
  * Channels and alerts are read as XML rather than through the model classes, so the settings of
  * every connector and step are searched, also those of other extensions.
@@ -46,13 +50,23 @@ final class UsageFinder {
             "deployScript", "Deploy script",
             "undeployScript", "Undeploy script");
 
+    /** Settings with this name hold JavaScript, next to those with a name that ends in "script". */
+    private static final Set<String> JAVASCRIPT = Set.of("code", "attachmentProperties");
+    /** These hold SQL, or JavaScript when useScript is on. */
+    private static final Set<String> SQL = Set.of("select", "update", "query");
+
     private final Set<String> keys;
+    private final KnownNames known = new KnownNames();
     private final List<Source> sources = new ArrayList<Source>();
 
     /** One entry per place that uses a key, as it is sent to the client. */
     final List<Map<String, Object>> usages = new ArrayList<Map<String, Object>>();
     /** Lookups whose key could not be worked out. */
     final List<Map<String, Object>> unresolved = new ArrayList<Map<String, Object>>();
+    /** Lookups of keys that don't exist. Only filled by check(). */
+    final List<Map<String, Object>> missing = new ArrayList<Map<String, Object>>();
+    /** The keys that no enabled code or setting uses for certain. Only filled by check(). */
+    final List<Map<String, Object>> unused = new ArrayList<Map<String, Object>>();
 
     UsageFinder(Set<String> keys) {
         this.keys = keys;
@@ -61,22 +75,25 @@ final class UsageFinder {
     void channel(String name, boolean enabled, String xml) {
         Element root = parse(xml);
         if (root == null) {
-            text(new Place(CHANNEL, name, enabled), "", unescapeXml(xml));
+            text(new Place(CHANNEL, name, enabled), "", unescapeXml(xml), true);
             return;
         }
         Place channel = new Place(CHANNEL, name, enabled);
         for (Element child : children(root)) {
             String tag = child.getTagName();
             if (CHANNEL_SCRIPTS.containsKey(tag)) {
-                text(channel.in(CHANNEL_SCRIPTS.get(tag)), tag, child.getTextContent());
+                text(channel.in(CHANNEL_SCRIPTS.get(tag)), tag, child.getTextContent(), true);
             } else if (tag.equals("sourceConnector")) {
+                known.addSourceConnector(name, childText(child, "transportName"));
                 connector(channel.in("Source"), child);
             } else if (tag.equals("destinationConnectors")) {
                 for (Element destination : children(child)) {
+                    // The response of a destination can be read by the destination's name.
+                    known.add(name, childText(destination, "name"));
                     connector(channel.in("Destination \"" + childText(destination, "name") + "\"").enabled(isEnabled(destination)), destination);
                 }
             } else if (!tag.equals("name")) {
-                settings(channel.in("Channel settings"), child, null);
+                settings(channel.in("Channel settings"), child, null, false);
             }
         }
     }
@@ -96,7 +113,7 @@ final class UsageFinder {
                     elements(place.in("Response transformer"), child, "Step");
                     break;
                 default:
-                    settings(place.in("Settings"), child, null);
+                    settings(place.in("Settings"), child, null, false);
             }
         }
     }
@@ -114,19 +131,20 @@ final class UsageFinder {
                             elements(step, setting, kind);
                         } else if (setting.getTagName().equals("script")) {
                             // The code of a step or rule needs no field name.
-                            text(step, "script", setting.getTextContent());
+                            text(step, "script", setting.getTextContent(), true);
                         } else if (!setting.getTagName().equals("name")) {
-                            settings(step, setting, null);
+                            settings(step, setting, null, true);
                         }
                     }
                 }
             } else {
-                settings(place, child, null);
+                settings(place, child, null, true);
             }
         }
     }
 
-    private void settings(Place place, Element element, String field) {
+    /** @param javascript true if every setting holds JavaScript, as in the steps of a transformer */
+    private void settings(Place place, Element element, String field, boolean javascript) {
         String tag = element.getTagName();
         if (SKIPPED.contains(tag)) {
             return;
@@ -135,11 +153,29 @@ final class UsageFinder {
         String name = UNNAMED.contains(tag) || tag.indexOf('.') >= 0 ? field : tag;
         List<Element> children = children(element);
         if (children.isEmpty()) {
-            text(name == null ? place : place.in(label(name)), name, element.getTextContent());
+            variable(place, element, name);
+            text(name == null ? place : place.in(label(name)), name, element.getTextContent(), javascript || name != null && (name.toLowerCase(Locale.ROOT).endsWith("script") || JAVASCRIPT.contains(name)));
             return;
         }
+        boolean useScript = "true".equals(childText(element, "useScript"));
         for (Element child : children) {
-            settings(place, child, name);
+            if (child.getTagName().equals("update") && !childText(element, "select").isEmpty()) {
+                // A Database Reader's update can use the columns of its select.
+                columns = childText(element, "select");
+            }
+            settings(place, child, name, javascript || useScript && SQL.contains(child.getTagName()));
+            columns = null;
+        }
+    }
+
+    /** Keeps the name when the setting is the name of a variable that a step or connector sets. */
+    private void variable(Place place, Element element, String field) {
+        if ("mapVariables".equals(field)) {
+            // A Channel Writer passes these on to another channel.
+            known.add((String) null, element.getTextContent());
+        } else if ("variable".equals(field) || "resultVariable".equals(field)) {
+            boolean global = element.getParentNode() instanceof Element && "GLOBAL".equals(childText((Element) element.getParentNode(), "scope"));
+            known.add(global ? null : place.channel(), element.getTextContent());
         }
     }
 
@@ -147,26 +183,26 @@ final class UsageFinder {
         Place alert = new Place(ALERT, name, enabled);
         Element root = parse(xml);
         if (root == null) {
-            text(alert, "", unescapeXml(xml));
+            text(alert, "", unescapeXml(xml), false);
             return;
         }
         for (Element child : children(root)) {
             if (!child.getTagName().equals("name")) {
-                settings(alert, child, null);
+                settings(alert, child, null, false);
             }
         }
     }
 
     void codeTemplate(String library, String name, String code) {
-        text(new Place(CODE_TEMPLATE, name, true).in("Library \"" + library + "\""), "code", code);
+        text(new Place(CODE_TEMPLATE, name, true).in("Library \"" + library + "\""), "code", code, true);
     }
 
     void globalScript(String name, String script) {
-        text(new Place(GLOBAL_SCRIPT, name, true), "script", script);
+        text(new Place(GLOBAL_SCRIPT, name, true), "script", script, true);
     }
 
     void serverSetting(String name, String value) {
-        text(new Place(SERVER_SETTING, name, true), name, value);
+        text(new Place(SERVER_SETTING, name, true), name, value, false);
     }
 
     /** A piece of text to search. */
@@ -174,22 +210,43 @@ final class UsageFinder {
         final Place place;
         final String field;
         final Script script;
+        final boolean javascript;
+        /** The SQL that gives this setting extra names to use, or null. */
+        final String columns;
 
-        Source(Place place, String field, Script script) {
+        Source(Place place, String field, Script script, boolean javascript, String columns) {
             this.place = place;
             this.field = field;
             this.script = script;
+            this.javascript = javascript;
+            this.columns = columns;
+        }
+
+        boolean hasColumn(String name) {
+            return columns != null && (columns.contains("*") || Pattern.compile("(?<![\\w$])" + Pattern.quote(name) + "(?![\\w$])", Pattern.CASE_INSENSITIVE).matcher(columns).find());
         }
     }
 
-    private void text(Place place, String field, String text) {
+    /** See Source.columns; set while the settings it applies to are read. */
+    private String columns;
+
+    private void text(Place place, String field, String text, boolean javascript) {
         if (text != null && !text.isBlank()) {
-            sources.add(new Source(place, field, new Script(text)));
+            sources.add(new Source(place, field, new Script(text), javascript, columns));
         }
     }
 
     /** Searches everything that was added. Call it once, after adding everything: helper functions are followed between scripts. */
     void finish() {
+        search(false);
+    }
+
+    /** Like finish(), and also fills missing and unused. The finder must have been made with every key that exists. */
+    void check() {
+        search(true);
+    }
+
+    private void search(boolean check) {
         Map<Script, Integer> order = new IdentityHashMap<Script, Integer>();
         List<Script> scripts = new ArrayList<Script>();
         List<Script> shared = new ArrayList<Script>();
@@ -203,12 +260,16 @@ final class UsageFinder {
         KeyResolver resolver = new KeyResolver(scripts, shared);
 
         List<Found> found = new ArrayList<Found>();
+        List<Found> absent = new ArrayList<Found>();
         for (int i = 0; i < sources.size(); i++) {
             Script script = sources.get(i).script;
             for (ReferenceScanner.Reference reference : ReferenceScanner.scan(script.text)) {
                 if (reference.key != null) {
+                    Found place = new Found(i, reference.start, lineStart(script, reference.start), reference.key, null, null, reference);
                     if (keys.contains(reference.key)) {
-                        found.add(new Found(i, reference.start, lineStart(script, reference.start), reference.key, null, null, reference));
+                        found.add(place);
+                    } else if (check && !isInComment(place) && canBeMissing(sources.get(i), reference)) {
+                        absent.add(place);
                     }
                     continue;
                 }
@@ -224,10 +285,16 @@ final class UsageFinder {
                         }
                         continue;
                     }
+                    boolean exists = false;
                     for (String key : keys) {
                         if (match.matches(key)) {
+                            exists = true;
                             found.add(new Found(source, match.position, lineStart(match.script, match.position), key, match.isExact() ? null : match.pattern(), match.through, reference));
                         }
+                    }
+                    // $cfg('site_' + name) without any site_ entry is missing too; $('site_' + name) is mostly for the other maps.
+                    if (check && !exists && !match.pattern().isBlank() && (match.isExact() || !reference.otherMaps)) {
+                        absent.add(new Found(source, match.position, lineStart(match.script, match.position), match.pattern(), match.isExact() ? null : match.pattern(), match.through, reference));
                     }
                 }
             }
@@ -235,6 +302,22 @@ final class UsageFinder {
 
         // A certain use before a possible one on the same line, so that the certain one is kept.
         found.sort(Comparator.<Found>comparingInt(f -> f.source).thenComparingInt(f -> f.lineStart).thenComparing(f -> f.pattern != null).thenComparingInt(f -> f.position));
+        report(found, usages);
+        if (check) {
+            findUnused(found);
+            if (!absent.isEmpty()) {
+                findPutNames(resolver, order);
+                absent.removeIf(f -> isKnown(sources.get(f.source), f));
+            }
+            // Per key, with the places that are in use first.
+            absent.sort(Comparator.<Found, String>comparing(f -> f.key, String.CASE_INSENSITIVE_ORDER).thenComparing(f -> f.key)
+                    .thenComparing(f -> !sources.get(f.source).place.enabled).thenComparingInt(f -> f.source).thenComparingInt(f -> f.position));
+            report(absent, missing);
+        }
+    }
+
+    /** Turns places into what is sent to the client. Lookups without a key go to unresolved. */
+    private void report(List<Found> found, List<Map<String, Object>> keyed) {
         Set<String> seen = new HashSet<String>();
         for (Found f : found) {
             Source source = sources.get(f.source);
@@ -262,7 +345,96 @@ final class UsageFinder {
             usage.put("line", text.strip().indexOf('\n') >= 0 ? lineNumber(text, f.position) : 0);
             // A password setting can hold more than the reference; don't send the rest of it.
             usage.put("text", isSecret(source.field) ? f.reference.text : line(text, f.position));
-            (f.key == null ? unresolved : usages).add(usage);
+            (f.key == null ? unresolved : keyed).add(usage);
+        }
+    }
+
+    private boolean isInComment(Found found) {
+        Source source = sources.get(found.source);
+        // In a template, // is mostly a part of a URL.
+        return source.javascript && source.script.isComment(found.position);
+    }
+
+    /** False for text that only looks like a lookup of a configuration map entry. */
+    private static boolean canBeMissing(Source source, ReferenceScanner.Reference reference) {
+        if (!reference.otherMaps) {
+            return true;
+        }
+        if (source.javascript) {
+            // ${name} in a script is JavaScript's own, in a string with backticks.
+            return reference.text.startsWith("$") && reference.text.indexOf('(') > 0 && !reference.text.startsWith("${") && !reference.text.startsWith("$!");
+        }
+        // $name without brackets is mostly plain text, such as $ref in JSON or $validate in a URL.
+        return reference.text.startsWith("${") || reference.text.startsWith("$!") || reference.text.startsWith("maps");
+    }
+
+    private boolean isKnown(Source source, Found found) {
+        if (!found.reference.otherMaps) {
+            // A script can put an entry in the configuration map itself.
+            return putInConfigurationMap.contains(found.key);
+        }
+        return known.contains(source.place.channel(), source.place.type.equals(ALERT), found.key) || putInConfigurationMap.contains(found.key) || source.hasColumn(found.key)
+                || !source.javascript && KnownNames.isSetIn(source.script.text, found.key);
+    }
+
+    private final Set<String> putInConfigurationMap = new HashSet<String>();
+
+    /** Collects the names that scripts put in maps, also through helper functions. */
+    private void findPutNames(KeyResolver resolver, Map<Script, Integer> order) {
+        for (Source source : sources) {
+            if (!source.javascript) {
+                continue;
+            }
+            Script script = source.script;
+            Matcher put = KnownNames.PUT.matcher(script.text);
+            while (put.find()) {
+                List<int[]> arguments = script.isComment(put.start()) ? null : script.arguments(put.end() - 1);
+                if (arguments == null || arguments.size() < 2) {
+                    continue;
+                }
+                boolean configurationMap = "configurationMap".equals(put.group(1)) || "cfg".equals(put.group(2));
+                for (KeyResolver.Match name : resolver.resolve(script, put.start(), put.end() - 1)) {
+                    if (!configurationMap) {
+                        known.add(KnownNames.isChannelMap(put) ? sources.get(order.get(name.script)).place.channel() : null, name);
+                    } else if (name.isExact()) {
+                        putInConfigurationMap.add(name.key);
+                    }
+                }
+            }
+        }
+    }
+
+    /** The best evidence that a key is used, from none to certain. */
+    private enum Evidence {
+        NOWHERE, COMMENT, DISABLED, POSSIBLE, USED
+    }
+
+    private void findUnused(List<Found> found) {
+        Map<String, Evidence> best = new TreeMap<String, Evidence>(String.CASE_INSENSITIVE_ORDER.thenComparing(Comparator.naturalOrder()));
+        Map<String, String> patterns = new LinkedHashMap<String, String>();
+        keys.forEach(key -> best.put(key, Evidence.NOWHERE));
+        for (Found f : found) {
+            if (f.key == null) {
+                continue;
+            }
+            Evidence evidence = isInComment(f) ? Evidence.COMMENT : !sources.get(f.source).place.enabled ? Evidence.DISABLED : f.pattern != null ? Evidence.POSSIBLE : Evidence.USED;
+            best.merge(f.key, evidence, (a, b) -> a.compareTo(b) >= 0 ? a : b);
+            if (evidence == Evidence.POSSIBLE) {
+                patterns.putIfAbsent(f.key, f.pattern);
+            }
+        }
+        for (Evidence evidence : Evidence.values()) {
+            best.forEach((key, value) -> {
+                if (value == evidence && evidence != Evidence.USED) {
+                    Map<String, Object> entry = new LinkedHashMap<String, Object>();
+                    entry.put("key", key);
+                    entry.put("found", evidence.name().toLowerCase(Locale.ROOT));
+                    if (evidence == Evidence.POSSIBLE) {
+                        entry.put("pattern", patterns.get(key));
+                    }
+                    unused.add(entry);
+                }
+            });
         }
     }
 
@@ -385,6 +557,11 @@ final class UsageFinder {
             this.name = name;
             this.enabled = enabled;
             this.location = location;
+        }
+
+        /** The name of the channel, or null if this isn't a part of a channel. */
+        String channel() {
+            return type.equals(CHANNEL) ? name : null;
         }
 
         Place in(String part) {
