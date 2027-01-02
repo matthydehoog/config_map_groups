@@ -477,6 +477,20 @@ export const USAGE_UNRESOLVED = 'Check these yourself: they get the key from oth
 export const USAGE_POSSIBLE = "Possible: the script has only a part of the key, such as site_* for $cfg('site_' + name).";
 export const USAGE_SEARCHED = 'Searched: saved channels, code templates, global scripts, alerts and mail settings. Scripts in files outside OIE are not searched.';
 
+const usageLocation = u => {
+    let location = u.location || '';
+    if (u.line > 0) location += `${location ? ', line ' : 'Line '}${u.line}`;
+    if (u.through) location += `, through ${u.through}()`;
+    if (u.pattern) location += location ? ` (possible: ${u.pattern})` : `Possible: ${u.pattern}`;
+    if (u.enabled === false) location += location ? ' (disabled)' : 'Disabled';
+    return location;
+};
+const usageRow = u => ({ key: u.key, type: u.type, name: u.name, location: usageLocation(u), text: u.text });
+const usageWarnings = data => [
+    ...(data.hiddenChannels ? ["Your role can't see every channel, so there can be more places."] : []),
+    ...(data.notRead && data.notRead.length ? [`These channels could not be searched: ${data.notRead.join(', ')}.`] : [])
+];
+
 /**
  * Turns the server's answer to "where are these keys used" into what the Where used dialog
  * shows. The same rules and wording as the Swing tab (UsageReport.java).
@@ -484,23 +498,12 @@ export const USAGE_SEARCHED = 'Searched: saved channels, code templates, global 
  */
 export function usageReport(keys, raw) {
     const data = (typeof raw === 'string' ? JSON.parse(raw) : raw) || {};
-    const row = u => {
-        let location = u.location || '';
-        if (u.line > 0) location += `${location ? ', line ' : 'Line '}${u.line}`;
-        if (u.through) location += `, through ${u.through}()`;
-        if (u.pattern) location += location ? ` (possible: ${u.pattern})` : `Possible: ${u.pattern}`;
-        if (u.enabled === false) location += location ? ' (disabled)' : 'Disabled';
-        return { key: u.key, type: u.type, name: u.name, location, text: u.text };
-    };
     const found = data.usages || [];
     const usages = keys.flatMap(k => found.filter(u => u.key === k));
     const unused = keys.filter(k => !found.some(u => u.key === k));
     const places = n => (n === 1 ? '1 place' : `${n} places`);
     const possible = usages.filter(u => u.pattern).length;
     const certain = usages.length - possible;
-    const warnings = [];
-    if (data.hiddenChannels) warnings.push("Your role can't see every channel, so there can be more places.");
-    if (data.notRead && data.notRead.length) warnings.push(`These channels could not be searched: ${data.notRead.join(', ')}.`);
     let summary;
     if (keys.length === 1) {
         if (!usages.length) summary = `"${keys[0]}" was not found anywhere.`;
@@ -511,10 +514,47 @@ export function usageReport(keys, raw) {
     else summary = `${keys.length - unused.length} of ${keys.length} entries are used, in ${places(usages.length)}${possible ? ` (${possible} possible)` : ''}.`;
     return {
         summary,
-        warnings,
-        rows: [...usages.map(row), ...(keys.length > 1 ? unused.map(key => ({ key, type: 'Not found', name: '', location: '', text: '' })) : [])],
-        unresolved: (data.unresolved || []).map(row),
+        warnings: usageWarnings(data),
+        rows: [...usages.map(usageRow), ...(keys.length > 1 ? unused.map(key => ({ key, type: 'Not found', name: '', location: '', text: '' })) : [])],
+        unresolved: (data.unresolved || []).map(usageRow),
         possible: possible > 0,
         otherMaps: usages.some(u => u.otherMaps)
+    };
+}
+
+export const CHECK_MISSING = 'These are looked up in the configuration map, but there is no such entry.';
+export const CHECK_MAYBE_MISSING = "${key} and $('key') also read other maps, such as the channel map. These names are not an entry, and nothing was found that puts them in another map.";
+export const CHECK_PART = "A key such as site_* is for a lookup like $cfg('site_' + name), when no entry fits it.";
+export const CHECK_UNUSED = 'Check before you remove one of these: scripts in files outside OIE, settings of other extensions and other programs can still use it.';
+
+/**
+ * Turns the server's check of the whole map into what the Missing and unused dialog shows. The
+ * same rules and wording as the Swing tab (CheckReport.java). groups gives the group of every key
+ * that was checked. Returns { summary, warnings, missing, maybeMissing, missingKeys,
+ * maybeMissingKeys, part, unused, unresolved }; unused has { key, group, found }.
+ */
+export function checkReport(groups, raw) {
+    const data = (typeof raw === 'string' ? JSON.parse(raw) : raw) || {};
+    const all = data.missing || [];
+    // The key itself already shows that only a part is known.
+    const rows = other => all.filter(u => !!u.otherMaps === other).map(u => usageRow({ ...u, pattern: null }));
+    const missing = rows(false);
+    const maybeMissing = rows(true);
+    const count = list => new Set(list.map(r => r.key)).size;
+    const found = u => ({ comment: 'Only in a comment', disabled: 'Only in disabled parts', possible: `Only possibly used: ${u.pattern}` }[u.found] || 'Not found');
+    const unused = (data.unused || []).map(u => ({ key: u.key, group: groups.get(u.key) || '', found: found(u) }));
+    const entries = `Checked ${groups.size} ${groups.size === 1 ? 'entry' : 'entries'}: `;
+    return {
+        summary: entries + (all.length || unused.length
+            ? `${count(missing)} missing, ${count(maybeMissing)} possibly missing and ${unused.length} possibly unused.`
+            : 'nothing is missing, and every entry is used.'),
+        warnings: usageWarnings(data),
+        missing,
+        maybeMissing,
+        missingKeys: count(missing),
+        maybeMissingKeys: count(maybeMissing),
+        part: all.some(u => u.pattern),
+        unused,
+        unresolved: (data.unresolved || []).map(usageRow)
     };
 }

@@ -10,7 +10,8 @@ import {
     mapToRows, rowsToMap, validateRows, fingerprint, isValidGroupName,
     rowsToPropertiesFile, exportHeader, parsePropertiesFile, groupFromHeader, GROUP_FILE_EXTENSION,
     readLayoutLenient, layoutFingerprint, changedElsewhereWarning, exportFileName, allGroupFiles, zipFiles,
-    importPlan, usageReport, USAGE_OTHER_MAPS, USAGE_UNRESOLVED, USAGE_POSSIBLE, USAGE_SEARCHED
+    importPlan, usageReport, USAGE_OTHER_MAPS, USAGE_UNRESOLVED, USAGE_POSSIBLE, USAGE_SEARCHED,
+    checkReport, CHECK_MISSING, CHECK_MAYBE_MISSING, CHECK_PART, CHECK_UNUSED
 } from './layout.js';
 
 const TAB_LABEL = 'Config Map Groups';
@@ -42,6 +43,7 @@ export function register(platform) {
     const allowed = (group, task) => (typeof platform.checkTask === 'function' ? platform.checkTask(group, task) !== false : true);
     const mayEdit = () => allowed(TASK_GROUP, 'doSave');
     const mayShowUsages = () => allowed(TASK_GROUP, 'doShowUsages');
+    const mayCheckEntries = () => allowed(TASK_GROUP, 'doCheckEntries');
     const mayEditEntries = () => mayEdit() && allowed('settings_Configuration Map', 'doSave');
 
     // The Import into Group dialog: pick a group, and see what the import would do to each
@@ -101,20 +103,51 @@ export function register(platform) {
         });
     }
 
+    // Parts of the Where used and the Missing and unused dialog. columns is a list of [title, field].
+    const reportTable = (rows, columns) => {
+        const el = platform.ui.h;
+        const cell = (text, mono) => el('td', {
+            title: text,
+            style: { whiteSpace: 'normal', overflowWrap: 'break-word', minWidth: '70px', maxWidth: '300px', verticalAlign: 'top', ...(mono ? { fontFamily: 'monospace' } : {}) }
+        }, text);
+        return el('div', { style: { overflow: 'auto', maxHeight: '40vh' } },
+            el('table', { class: 'dt' },
+                el('thead', null, el('tr', null, columns.map(([title]) => el('th', null, title)))),
+                el('tbody', null, rows.map(r => el('tr', null, columns.map(([, field]) => cell(r[field], field === 'text')))))));
+    };
+    const reportLine = (text, style = {}) => platform.ui.h('div', { style: { margin: '6px 0', overflowWrap: 'anywhere', ...style } }, text);
+    const PLACE_COLUMNS = [['Type', 'type'], ['Name', 'name'], ['Location', 'location'], ['Line', 'text']];
+    const KEY_COLUMNS = [['Key', 'key'], ...PLACE_COLUMNS];
+
+    // The Missing and unused dialog: a check of the whole configuration map.
+    function checkDialog(report) {
+        const ui = platform.ui;
+        const section = (title, rows, columns, ...notes) => (rows.length
+            ? [reportLine(title, { marginTop: '16px', fontWeight: '600' }), ...notes.filter(Boolean).map(n => reportLine(n)), reportTable(rows, columns)]
+            : []);
+        ui.modal({
+            title: 'Missing and unused',
+            size: 'wide',
+            body: ui.h('div', null, [
+                reportLine(report.summary, { fontWeight: '600' }),
+                ...report.warnings.map(w => reportLine(w)),
+                ...section(`Missing (${report.missingKeys})`, report.missing, KEY_COLUMNS, CHECK_MISSING, report.part && CHECK_PART),
+                ...section(`Possibly missing (${report.maybeMissingKeys})`, report.maybeMissing, KEY_COLUMNS, CHECK_MAYBE_MISSING),
+                ...section(`Possibly unused (${report.unused.length})`, report.unused, [['Key', 'key'], ['Group', 'group'], ['Found', 'found']], CHECK_UNUSED),
+                ...section(`Check yourself (${report.unresolved.length})`, report.unresolved, PLACE_COLUMNS, USAGE_UNRESOLVED),
+                reportLine(USAGE_SEARCHED, { marginTop: '12px' })
+            ]),
+            buttons: [{ label: 'Close', primary: true }]
+        });
+    }
+
     // The Where used dialog: every place that uses the chosen entries.
     function usageDialog(keys, report) {
         const ui = platform.ui;
         const el = ui.h;
         const showKey = keys.length > 1;
-        const cell = (text, mono) => el('td', {
-            title: text,
-            style: { whiteSpace: 'normal', overflowWrap: 'break-word', minWidth: '70px', maxWidth: '300px', verticalAlign: 'top', ...(mono ? { fontFamily: 'monospace' } : {}) }
-        }, text);
-        const table = (rows, withKey) => el('div', { style: { overflow: 'auto', maxHeight: '40vh' } },
-            el('table', { class: 'dt' },
-                el('thead', null, el('tr', null, [...(withKey ? ['Key'] : []), 'Type', 'Name', 'Location', 'Line'].map(t => el('th', null, t)))),
-                el('tbody', null, rows.map(r => el('tr', null, [...(withKey ? [cell(r.key)] : []), cell(r.type), cell(r.name), cell(r.location), cell(r.text, true)])))));
-        const line = (text, style = {}) => el('div', { style: { margin: '6px 0', overflowWrap: 'anywhere', ...style } }, text);
+        const table = (rows, withKey) => reportTable(rows, withKey ? KEY_COLUMNS : PLACE_COLUMNS);
+        const line = reportLine;
         ui.modal({
             title: 'Where used',
             size: 'wide',
@@ -144,6 +177,7 @@ export function register(platform) {
         const canEdit = mayEdit();
         const canEditEntries = mayEditEntries();
         const canShowUsages = mayShowUsages();
+        const canCheckEntries = mayCheckEntries();
         const [dropTarget, setDropTarget] = useState(null);
         const loadedRef = useRef('');
         const loadedLayoutRef = useRef('');
@@ -260,6 +294,7 @@ export function register(platform) {
                 taskButton('Save', 'save', () => save(), { group: TASK_GROUP, task: 'doSave', primary: true, disabled: busy || phase !== 'ready' }),
                 taskButton('New Group', 'plus', () => newGroup(), { group: TASK_GROUP, task: 'doNewGroup', disabled: phase !== 'ready' || !canEdit }),
                 taskButton('Where Used', 'search', () => showUsages(), { group: TASK_GROUP, task: 'doShowUsages', disabled: busy || phase !== 'ready' }),
+                taskButton('Missing / Unused', 'search', () => checkEntries(), { group: TASK_GROUP, task: 'doCheckEntries', disabled: busy || phase !== 'ready' }),
                 taskButton('Import Into Group', 'import', () => importIntoGroup(selectedRef.current), { group: TASK_GROUP, task: 'doImportIntoGroup', disabled: phase !== 'ready' || !canEditEntries }),
                 taskButton('Export Group', 'export', () => exportGroup(selectedRef.current), { group: TASK_GROUP, task: 'doExportGroup', disabled: phase !== 'ready' }),
                 taskButton('Export All Groups', 'export', () => exportAllGroups(), { group: TASK_GROUP, task: 'doExportAllGroups', disabled: phase !== 'ready' })
@@ -323,6 +358,21 @@ export function register(platform) {
                 if (mounted.current) usageDialog(keys, usageReport(keys, raw));
             } catch (e) {
                 toast(`Could not search where the entries are used: ${e.message || e}`, 'error');
+            } finally {
+                if (mounted.current) setBusy(false);
+            }
+        }
+
+        // Checks all entries the tab shows, also those not saved yet, against what is saved on the
+        // server: which keys are used but don't exist, and which entries nothing seems to use.
+        async function checkEntries() {
+            const groupByKey = new Map(stateRef.current.rows.filter(r => r.key.trim() !== '').map(r => [r.key, r.group || UNGROUPED]));
+            setBusy(true);
+            try {
+                const raw = await api.post('/extensions/configmapgroups/check', { string: [...groupByKey.keys()] }, { wrapKey: 'set', accept: 'text/plain' });
+                if (mounted.current) checkDialog(checkReport(groupByKey, raw));
+            } catch (e) {
+                toast(`Could not check for missing and unused entries: ${e.message || e}`, 'error');
             } finally {
                 if (mounted.current) setBusy(false);
             }
@@ -614,6 +664,7 @@ export function register(platform) {
                     h('button', { className: 'btn', onClick: addEntry, disabled: !canEditEntries }, '+ Add'),
                     h('button', { className: 'btn', onClick: removeChecked, disabled: !checked.size || !canEditEntries }, 'Remove'),
                     h('button', { className: 'btn', title: 'Show the channels, scripts, code templates and alerts that use the ticked entries', onClick: showUsages, disabled: !checked.size || busy || !canShowUsages }, 'Where used'),
+                    h('button', { className: 'btn', title: "Check all entries: show keys that are used but don't exist, and entries that nothing seems to use", onClick: checkEntries, disabled: busy || !canCheckEntries }, 'Missing / unused'),
                     h('button', { className: 'btn', title: 'Import a .cmgroup or .properties file into this group', disabled: !canEditEntries, onClick: () => importIntoGroup(selectedGroup) }, 'Import'),
                     h('button', { className: 'btn', title: 'Export the entries shown in this group to a .cmgroup file', onClick: () => exportGroup(selectedGroup) }, 'Export'),
                     moveSelect),

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
     rowsToPropertiesFile, exportHeader, propsToObject, layoutFromProps, layoutToProps, mapToRows, rowsToMap, validateRows, fingerprint, isValidGroupName,
     parsePropertiesFile, groupFromHeader, GROUP_FILE_MARKER, isGroupFile,
-    readLayoutLenient, layoutFingerprint, changedElsewhereWarning, exportFileName, uniqueFileNames, allGroupFiles, zipFiles, importPlan, usageReport
+    readLayoutLenient, layoutFingerprint, changedElsewhereWarning, exportFileName, uniqueFileNames, allGroupFiles, zipFiles, importPlan, usageReport, checkReport
 } from '../../web-src/layout.js';
 
 const CP = 'com.mirth.connect.util.ConfigurationProperty';
@@ -254,6 +254,24 @@ assert.ok(texts(registered.component(ctx)).includes('Loading…'));
     assert.equal(usageReport(['a'], { usages: [use('a', { pattern: 'a*' })] }).summary, '"a" is possibly used in 1 place.');
     assert.equal(usageReport(['a', 'b'], { usages: [use('a', { pattern: 'a*' })] }).summary, '1 of 2 entries are used, in 1 place (1 possible).');
     assert.equal(usageReport(['a'], { usages: [use('a')] }).summary, '"a" is used in 1 place.');
+}
+
+// ---- missing and unused: the same cases and wording as the Java test (CheckReport)
+{
+    const groups = new Map([['a', 'G'], ['b', '(Ungrouped)'], ['c', 'G'], ['d_1', 'G']]);
+    const at = (key, more) => ({ key, type: 'Channel', name: 'ADT', enabled: true, location: 'Source', line: 0, text: key, otherMaps: false, ...more });
+    const report = checkReport(groups, JSON.stringify({
+        missing: [at('x'), at('x', { enabled: false }), at('site_*', { pattern: 'site_*' }), at('y', { otherMaps: true })],
+        unused: [{ key: 'a', found: 'nowhere' }, { key: 'b', found: 'comment' }, { key: 'c', found: 'disabled' }, { key: 'd_1', found: 'possible', pattern: 'd_*' }],
+        unresolved: [at(undefined)], notRead: ['X']
+    }));
+    assert.equal(report.summary, 'Checked 4 entries: 2 missing, 1 possibly missing and 4 possibly unused.');
+    assert.deepEqual(report.missing.map(r => `${r.key}|${r.location}`), ['x|Source', 'x|Source (disabled)', 'site_*|Source']);
+    assert.deepEqual(report.unused.map(r => `${r.key}|${r.group}|${r.found}`), ['a|G|Not found', 'b|(Ungrouped)|Only in a comment', 'c|G|Only in disabled parts', 'd_1|G|Only possibly used: d_*']);
+    assert.equal(report.part, true);
+    assert.equal(report.warnings.length, 1);
+    assert.equal(report.unresolved.length, 1);
+    assert.equal(checkReport(new Map([['a', 'G']]), {}).summary, 'Checked 1 entry: nothing is missing, and every entry is used.');
 }
 
 // ---- layout change detection

@@ -24,7 +24,7 @@ class UsagePanel extends JPanel {
     UsagePanel(UsageReport report) {
         super(new MigLayout("insets 0, fill, hidemode 3", "[grow]", ""));
         add(label(report.summary()), "wmin 0, wrap");
-        for (String warning : report.warnings()) {
+        for (String warning : report.warnings) {
             add(label(warning), "wmin 0, wrap");
         }
 
@@ -59,18 +59,22 @@ class UsagePanel extends JPanel {
 
     /** Shows the dialog until the user closes it. */
     void showDialog(Component parent) {
-        JOptionPane pane = new JOptionPane(this, JOptionPane.PLAIN_MESSAGE, JOptionPane.DEFAULT_OPTION, null, new Object[] { "Close" }, "Close");
-        JDialog dialog = pane.createDialog(parent, TITLE);
+        showDialog(parent, this, TITLE);
+    }
+
+    static void showDialog(Component parent, JPanel content, String title) {
+        JOptionPane pane = new JOptionPane(content, JOptionPane.PLAIN_MESSAGE, JOptionPane.DEFAULT_OPTION, null, new Object[] { "Close" }, "Close");
+        JDialog dialog = pane.createDialog(parent, title);
         dialog.setResizable(true);
         dialog.setVisible(true);
         dialog.dispose();
     }
 
-    private static Object[] row(boolean showKey, String key, UsageReport.Usage usage) {
+    static Object[] row(boolean showKey, String key, UsageReport.Usage usage) {
         return showKey ? new Object[] { key, usage.type, usage.name, usage.location, usage.text } : new Object[] { usage.type, usage.name, usage.location, usage.text };
     }
 
-    private static JLabel label(String text) {
+    static JLabel label(String text) {
         JLabel label = new JLabel();
         // Keys and channel names are shown as plain text, never as HTML.
         label.putClientProperty("html.disable", Boolean.TRUE);
@@ -82,6 +86,10 @@ class UsagePanel extends JPanel {
     private static JScrollPane table(boolean showKey, List<Object[]> rows) {
         String[] columns = showKey ? new String[] { "Key", "Type", "Name", "Location", "Line" } : new String[] { "Type", "Name", "Location", "Line" };
         int[] widths = showKey ? new int[] { 130, 100, 160, 270, 290 } : new int[] { 100, 180, 320, 350 };
+        return table(columns, widths, rows);
+    }
+
+    static JScrollPane table(String[] columns, int[] widths, List<Object[]> rows) {
         JTable table = new JTable(new DefaultTableModel(rows.toArray(new Object[0][]), columns) {
             @Override
             public boolean isCellEditable(int row, int column) {

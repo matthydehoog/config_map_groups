@@ -57,8 +57,8 @@ final class UsageReport {
     final List<String> keys;
     final List<Usage> usages = new ArrayList<Usage>();
     final List<Usage> unresolved = new ArrayList<Usage>();
-    final List<String> notRead = new ArrayList<String>();
-    final boolean hiddenChannels;
+    /** What the answer doesn't cover. */
+    final List<String> warnings;
 
     UsageReport(Collection<String> keys, String json) throws IOException {
         this.keys = new ArrayList<String>(keys);
@@ -74,8 +74,7 @@ final class UsageReport {
             }
         }
         root.path("unresolved").forEach(node -> unresolved.add(new Usage(node)));
-        root.path("notRead").forEach(node -> notRead.add(node.asText()));
-        hiddenChannels = root.path("hiddenChannels").asBoolean();
+        warnings = warnings(root);
     }
 
     /** The keys that weren't found anywhere. */
@@ -112,9 +111,11 @@ final class UsageReport {
     }
 
     /** What the answer doesn't cover. */
-    List<String> warnings() {
+    static List<String> warnings(JsonNode root) {
+        List<String> notRead = new ArrayList<String>();
+        root.path("notRead").forEach(node -> notRead.add(node.asText()));
         List<String> parts = new ArrayList<String>();
-        if (hiddenChannels) {
+        if (root.path("hiddenChannels").asBoolean()) {
             parts.add("Your role can't see every channel, so there can be more places.");
         }
         if (!notRead.isEmpty()) {

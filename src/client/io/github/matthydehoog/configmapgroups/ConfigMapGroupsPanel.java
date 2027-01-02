@@ -97,6 +97,7 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
     private JCheckBox showValuesCheckbox;
     private JComboBox<String> groupComboBox;
     private JButton usagesButton;
+    private JButton checkButton;
     private boolean updatingGroupList;
 
     /** Controls that change groups or move entries between them; need Save Config Map Groups. */
@@ -119,6 +120,7 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
         addTask("doDeleteGroup", "Delete Group", "Delete the selected group. Its entries are kept and become ungrouped.", "", icon("images/delete.png"));
         addTask("doMoveEntries", "Move Entries", "Move the selected entries to another group.", "", icon("images/table_edit.png"));
         addTask("doShowUsages", UsagePanel.TITLE, "Show the channels, scripts, code templates and alerts that use the selected entries.", "", icon("images/folder_explore.png"));
+        addTask("doCheckEntries", "Missing / Unused", "Show keys that are used but don't exist, and entries that nothing seems to use.", "", icon("images/error.png"));
         addTask("doExportGroup", "Export Group", "Export the entries of the selected group to a .cmgroup file.", "", icon("images/report_go.png"));
         addTask("doExportAllGroups", "Export All Groups", "Export every group to its own .cmgroup file in a folder, plus one for the ungrouped entries.", "", icon("images/report_go.png"));
         int last = addTask("doImportIntoGroup", "Import into Group", "Add or update entries from a .cmgroup or .properties file in one group. Other entries are not changed.", "", icon("images/report_disk.png"));
@@ -144,6 +146,7 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
             control.setEnabled(canEditEntries);
         }
         usagesButton.setEnabled(authorization.checkTask(getTaskPane().getName(), "doShowUsages"));
+        checkButton.setEnabled(authorization.checkTask(getTaskPane().getName(), "doCheckEntries"));
         table.setDragEnabled(canEdit);
     }
 
@@ -499,6 +502,40 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
                 getFrame().stopWorking(workingId);
                 try {
                     new UsagePanel(get()).showDialog(getFrame());
+                } catch (Exception e) {
+                    getFrame().alertThrowable(getFrame(), e.getCause() == null ? e : e.getCause());
+                }
+            }
+        };
+        worker.execute();
+    }
+
+    /**
+     * Checks all entries the tab shows, also those not saved yet, against what is saved on the
+     * server: which keys are used but don't exist, and which entries nothing seems to use.
+     */
+    public void doCheckEntries() {
+        stopEditing();
+        final Map<String, String> groupByKey = new java.util.LinkedHashMap<String, String>();
+        for (Row row : rows) {
+            if (!row.key.isBlank()) {
+                groupByKey.put(row.key, row.group == null ? UNGROUPED_LABEL : row.group);
+            }
+        }
+
+        final String workingId = getFrame().startWorking("Checking for missing and unused entries...");
+        SwingWorker<CheckReport, Void> worker = new SwingWorker<CheckReport, Void>() {
+            @Override
+            public CheckReport doInBackground() throws Exception {
+                Set<String> keys = new java.util.LinkedHashSet<String>(groupByKey.keySet());
+                return new CheckReport(groupByKey, getFrame().mirthClient.getServlet(ConfigMapGroupsServletInterface.class).checkEntries(keys));
+            }
+
+            @Override
+            public void done() {
+                getFrame().stopWorking(workingId);
+                try {
+                    UsagePanel.showDialog(getFrame(), new CheckPanel(get()), CheckPanel.TITLE);
                 } catch (Exception e) {
                     getFrame().alertThrowable(getFrame(), e.getCause() == null ? e : e.getCause());
                 }
@@ -1081,6 +1118,9 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
         usagesButton = new JButton("Where used...");
         usagesButton.setToolTipText("Show the channels, scripts, code templates and alerts that use the selected entries.");
         usagesButton.addActionListener(e -> doShowUsages());
+        checkButton = new JButton("Missing / unused...");
+        checkButton.setToolTipText("Check all entries: show keys that are used but don't exist, and entries that nothing seems to use.");
+        checkButton.addActionListener(e -> doCheckEntries());
         entryEditControls.add(addButton);
         entryEditControls.add(removeButton);
         editControls.add(moveButton);
@@ -1092,10 +1132,11 @@ public class ConfigMapGroupsPanel extends AbstractSettingsPanel {
         entryPanel.add(filterField, "growx");
         entryPanel.add(showValuesCheckbox, "wrap");
         entryPanel.add(new JScrollPane(table), "span 2, grow, h 60:120:");
-        entryPanel.add(addButton, "flowy, split 4, growx, aligny top");
+        entryPanel.add(addButton, "flowy, split 5, growx, aligny top");
         entryPanel.add(removeButton, "growx");
         entryPanel.add(moveButton, "growx");
         entryPanel.add(usagesButton, "growx");
+        entryPanel.add(checkButton, "growx");
 
         JSplitPane splitPane = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, groupPanel, entryPanel);
         splitPane.setBorder(null);

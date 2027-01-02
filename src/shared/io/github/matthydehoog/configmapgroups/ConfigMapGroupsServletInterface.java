@@ -56,4 +56,19 @@ public interface ConfigMapGroupsServletInterface extends BaseServletInterface {
     @Produces(MediaType.TEXT_PLAIN)
     @MirthOperation(name = "findConfigMapGroupsUsages", display = "Find where configuration map entries are used", permission = PERMISSION_USAGE)
     public String findUsages(@Param("keys") Set<String> keys) throws ClientException;
+
+    /**
+     * Checks the whole configuration map against the same places as findUsages.
+     *
+     * The keys are all entries that exist. Returns JSON: "missing" (lookups of keys that are not
+     * among them, in the form of "usages" above; "otherMaps" is true when the name can also be a
+     * variable in another map), "unused" as a list of {key, found, pattern}, where "found" is the
+     * most that was found for the key: nowhere, comment, disabled or possible, and "unresolved",
+     * "notRead" and "hiddenChannels" as above.
+     */
+    @POST
+    @Path("/check")
+    @Produces(MediaType.TEXT_PLAIN)
+    @MirthOperation(name = "checkConfigMapGroupsEntries", display = "Find missing and unused configuration map entries", permission = PERMISSION_USAGE)
+    public String checkEntries(@Param("keys") Set<String> keys) throws ClientException;
 }

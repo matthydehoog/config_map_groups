@@ -36,6 +36,8 @@ final class KeyResolver {
         final int position;
         /** The function the key is given to, or null if the lookup itself is shown. */
         final String through;
+        /** Made when it is first asked for: a key with unknown parts is compared with every entry. */
+        private Pattern regex;
 
         private Match(String key, Script script, int position, String through) {
             this.key = key;
@@ -61,11 +63,14 @@ final class KeyResolver {
             if (isExact()) {
                 return key.equals(candidate);
             }
-            StringBuilder regex = new StringBuilder();
-            for (String part : key.split(UNKNOWN, -1)) {
-                regex.append(regex.length() == 0 ? "" : ".*").append(Pattern.quote(part));
+            if (regex == null) {
+                StringBuilder parts = new StringBuilder();
+                for (String part : key.split(UNKNOWN, -1)) {
+                    parts.append(parts.length() == 0 ? "" : ".*").append(Pattern.quote(part));
+                }
+                regex = Pattern.compile(parts.toString(), Pattern.DOTALL);
             }
-            return Pattern.compile(regex.toString(), Pattern.DOTALL).matcher(candidate).matches();
+            return regex.matcher(candidate).matches();
         }
 
         /** The key for display, such as site_*. */

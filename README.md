@@ -20,6 +20,7 @@ Groups only change how keys are shown. Keys stay flat, so `$cfg('key')`, `config
 - **All entries** shows every key. **(Ungrouped)** shows keys that are not in a group yet, such as keys added in the built-in Configuration Map tab.
 - Filter by key or comment, and show or hide values. Values are edited the same way as in the built-in tab.
 - **Where used** shows the channels, scripts, code templates and alerts that use an entry, see [Where an entry is used](#where-an-entry-is-used).
+- **Missing / unused** checks the whole map: keys that are used but don't exist, and entries that nothing seems to use, see [Missing and unused entries](#missing-and-unused-entries).
 - Export one group to a `.cmgroup` file, or every group to its own file at once, and import a file into one group, without touching the rest of the map. A preview shows what an import will add or change before you apply it.
 - Works with the [Role-Based Access Control](https://github.com/diridium-com/role-based-access-control) plugin, which can also hide the built-in Configuration Map tab so only Config Map Groups is left.
 - Works with the configuration map stored in a file or in the database.
@@ -57,6 +58,23 @@ It finds `$cfg('key')`, `configurationMap.get('key')`, `$('key')`, `${key}`, `$k
 - `${key}` and `$('key')` also read other maps, such as the channel map. A place that uses them can mean a variable with the same name.
 - A lookup in a comment counts as a use when the key is written in it.
 - Scripts in files outside OIE, settings of other extensions, and entries used by other programs are not searched.
+
+## Missing and unused entries
+
+Click **Missing / unused...** (or **Missing / Unused** in the task pane) to check all entries at once. It searches the same places as Where Used, and compares them with the entries the tab shows, including changes you haven't saved yet.
+
+![The Missing and Unused dialog in the Administrator, on the Possibly unused tab](docs/images/swing-missing-unused.png)
+
+- **Missing**: keys that `$cfg` or `configurationMap` looks up, but that don't exist. A key such as `site_*` is for a lookup like `$cfg('site_' + name)`, when no entry fits it.
+- **Possibly missing**: names in `${name}` and `$('name')` that are not an entry. These lookups also read other maps, so names that OIE sets itself, and names that a script, a Mapper step or a Channel Writer puts in another map, are left out. A name that is set in a way the check can't see, for example by another extension, can still be listed.
+- **Possibly unused**: entries that were not found, or only in a comment, only in disabled parts, or only as a possible match such as `site_*`. The limits of [Where an entry is used](#where-an-entry-is-used) apply here too, so check before you remove an entry.
+- **Check yourself**: lookups that get the key from other data, such as a message. They could read any entry.
+
+Lookups in comments are not reported as missing. `$name` without brackets isn't either, because it is mostly plain text, such as `$ref` in JSON.
+
+The web administrator shows the same lists below each other:
+
+![The Missing and unused dialog in the web administrator](docs/images/web-missing-unused.png)
 
 ## Export and import a group
 
@@ -111,7 +129,7 @@ With the [Role-Based Access Control](https://github.com/diridium-com/role-based-
 
 - **View Config Map Groups**: shows the Config Map Groups tab with its entries, its Refresh task, Export Group and Export All Groups.
 - **Save Config Map Groups**: New, Rename, Delete and reorder groups, move entries between groups, Import into Group, and Save.
-- **View Config Map Usage** (new in 1.4.0): Where Used. It is separate because the dialog shows lines from channels, code templates, global scripts, alerts and mail settings. Roles made before 1.4.0 don't have it, so tick it for the roles that may see those lines. Channels that a role may not see are left out, and the dialog says so.
+- **View Config Map Usage** (new in 1.4.0): Where Used, and Missing / Unused. It is separate because the dialogs show lines from channels, code templates, global scripts, alerts and mail settings. Roles made before 1.4.0 don't have it, so tick it for the roles that may see those lines. Channels that a role may not see are left out, and the dialogs say so.
 
 The tab reads the configuration map through the plugin's own API call, so View Config Map Groups is enough to see the entries. It doesn't need the engine's **View Configuration Map**. Adding, editing, removing or importing entries does need the engine's **Edit Configuration Map**. A role with Save Config Map Groups but without Edit Configuration Map can still organise groups: a save that only changes groups doesn't send the map. Without Save Config Map Groups, the tab is read-only in both the Swing and the web administrator. The server enforces the same permissions. The permissions are registered when the engine starts, so restart it after installing or updating this plugin.
 
@@ -155,8 +173,8 @@ With the [OIE Community Store](https://github.com/gibson9583/oie-community-store
 
 ### By hand
 
-1. Download `configmapgroups-1.4.0.zip` from the [releases](https://github.com/matthydehoog/config_map_groups/releases). The release notes list its SHA-256.
-2. In the Administrator, go to **Extensions** > **Install Extension** and choose `configmapgroups-1.4.0.zip`.
+1. Download `configmapgroups-1.5.0.zip` from the [releases](https://github.com/matthydehoog/config_map_groups/releases). The release notes list its SHA-256.
+2. In the Administrator, go to **Extensions** > **Install Extension** and choose `configmapgroups-1.5.0.zip`.
 3. Restart the OIE server, then log in to the Administrator again.
 
 The plugin is marked compatible with OIE 4.6.0, 4.6.1, 4.7.0 and 4.7.1 (the `mirthVersion` entry in `plugin.xml`). OIE only loads a plugin whose list contains its exact version, so add other versions there if you need them.
@@ -171,7 +189,7 @@ You need JDK 17 or newer and an installed OIE (the folder that contains `server-
 ./build.sh /opt/oie
 ```
 
-The zip is written to `build/configmapgroups-1.4.0.zip`.
+The zip is written to `build/configmapgroups-1.5.0.zip`.
 
 To sign the jars with your own certificate, pass a PKCS12 keystore. The password is read from the environment, so it stays off the command line:
 
@@ -185,7 +203,7 @@ The alias is `x-connections` (`SIGN_ALIAS` to change it). The build checks the s
 
 1. Set the new version in `plugin.xml` (`pluginVersion`), `webadmin/plugin.json` (`version`), `oie.json` (`version`), `build.sh` (`VERSION`) and the zip name in this README. The build checks that they agree (`.github/scripts/check-versions.sh`).
 2. Merge the pull request.
-3. Push a tag `v<version>` on the merge commit, for example `git tag v1.4.0 && git push origin v1.4.0`.
+3. Push a tag `v<version>` on the merge commit, for example `git tag v1.5.0 && git push origin v1.5.0`.
 
 The `Build` workflow builds and tests every pull request and push to `main` against OIE 4.6.0, unsigned. On a version tag it also builds the zip, signs the server and client jars in the `sign` job, and creates the GitHub release with the zip and its SHA-256. The `sign` job runs in the GitHub environment `release`, which holds the secrets `SIGNING_KEYSTORE_BASE64` (the PKCS12 file in base64) and `SIGNING_STOREPASS`, limited to `v*` tags. Without those secrets the job fails, so every release is signed. The keystore itself is never committed.
 

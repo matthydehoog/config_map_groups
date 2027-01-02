@@ -54,6 +54,15 @@ public class ConfigMapGroupsServlet extends MirthServlet implements ConfigMapGro
 
     @Override
     public String findUsages(Set<String> keys) {
+        return search(keys, false);
+    }
+
+    @Override
+    public String checkEntries(Set<String> keys) {
+        return search(keys, true);
+    }
+
+    private String search(Set<String> keys, boolean check) {
         UsageFinder finder = new UsageFinder(keys == null ? Collections.emptySet() : keys);
         List<String> notRead = new ArrayList<String>();
         ObjectXMLSerializer serializer = ObjectXMLSerializer.getInstance();
@@ -93,9 +102,15 @@ public class ConfigMapGroupsServlet extends MirthServlet implements ConfigMapGro
             finder.serverSetting("SMTP username", settings.getSmtpUsername());
             finder.serverSetting("SMTP password", settings.getSmtpPassword());
 
-            finder.finish();
             Map<String, Object> result = new LinkedHashMap<String, Object>();
-            result.put("usages", finder.usages);
+            if (check) {
+                finder.check();
+                result.put("missing", finder.missing);
+                result.put("unused", finder.unused);
+            } else {
+                finder.finish();
+                result.put("usages", finder.usages);
+            }
             result.put("unresolved", finder.unresolved);
             result.put("notRead", notRead);
             result.put("hiddenChannels", visible.size() < channels.size());
